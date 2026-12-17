@@ -4,6 +4,7 @@
 
 - Works with any MCP client, not only Claude: a Codex plugin (`.codex-plugin`, marketplace `ifs-tools`) runs the same `dist/server.js`, plus setup for VS Code, Cursor and other clients.
 - Messages and the sign-in page say "your AI app" instead of "Claude". Settings folder, client ID and the SQL helper report are unchanged, so existing setups keep working.
+- Display name is now "IFS Cloud Connector" (messages, sign-in page, server name). The repository, install commands and plugin names stay the same.
 
 ## 0.1.1 - 2026-12-17
 

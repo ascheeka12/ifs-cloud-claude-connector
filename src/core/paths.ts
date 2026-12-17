@@ -4,8 +4,8 @@ import fs from "node:fs";
 
 /** Product identity, used in messages, file names and IFS objects we create. */
 export const PRODUCT = {
-  id: "ifs-cloud-claude-connector",
-  display: "IFS Cloud Claude Connector",
+  id: "ifs-cloud-connector",
+  display: "IFS Cloud Connector",
   /** Title of the per-user helper Quick Report that runs read-only SQL. */
   sqlHelperTitle: "Claude Connector SQL",
   /** Default IAM client id (IFS limits client ids to 20 characters). */

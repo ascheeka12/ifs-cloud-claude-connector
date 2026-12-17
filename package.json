@@ -7,7 +7,10 @@
     "typecheck": "tsc -p tsconfig.json",
     "build": "node scripts/build.mjs",
     "test": "node scripts/test.mjs",
-    "check": "npm run typecheck && npm test && npm run build"
+    "check": "npm run typecheck && npm test && npm run build",
+    "package": "npm run check && node scripts/package.mjs",
+    "codex": "node scripts/update-codex.mjs",
+    "set-version": "node scripts/set-version.mjs"
   },
   "keywords": [
     "mcp",

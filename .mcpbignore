@@ -7,3 +7,6 @@ scripts/
 tsconfig.json
 package-lock.json
 *.mcpb
+.codex-plugin/
+.codex-mcp.json
+.agents/

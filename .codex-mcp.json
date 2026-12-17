@@ -1,0 +1,26 @@
+{
+  "mcpServers": {
+    "ifs-cloud": {
+      "command": "node",
+      "args": ["./dist/server.js"],
+      "cwd": ".",
+      "env_vars": [
+        "IFS_CONNECTOR_HOME",
+        "IFS_ENVIRONMENTS",
+        "IFS_READ_ONLY",
+        "IFS_CONNECTOR_CONFIG",
+        "IFS_CONNECTOR_GUIDES",
+        "IFS_CONNECTOR_REMEMBER_SIGNIN",
+        "IFS_CONNECTOR_AUDIT",
+        "USERPROFILE",
+        "HOME",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "SystemRoot",
+        "PATH"
+      ],
+      "startup_timeout_sec": 30,
+      "tool_timeout_sec": 300
+    }
+  }
+}

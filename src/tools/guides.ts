@@ -1,5 +1,5 @@
 /**
- * Guides: markdown files that teach Claude how to work with one IFS area
+ * Guides: markdown files that teach the AI how to work with one IFS area
  * (which projection, entity sets, filters and fields to use). Bundled guides
  * ship in dist/guides; your own live in ~/.ifs-claude-connector/guides (or
  * IFS_CONNECTOR_GUIDES) and win over a bundled guide with the same file name.

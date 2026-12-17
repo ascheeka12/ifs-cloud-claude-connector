@@ -1,0 +1,9 @@
+node_modules/
+src/
+test/
+scripts/
+.test-build/
+.github/
+tsconfig.json
+package-lock.json
+*.mcpb

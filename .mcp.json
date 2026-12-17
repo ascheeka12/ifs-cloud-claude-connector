@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ifs-cloud": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/dist/server.js"]
+    }
+  }
+}

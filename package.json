@@ -1,0 +1,41 @@
+{
+  "name": "ifs-cloud-claude-connector",
+  "version": "0.1.0",
+  "description": "Connect Claude to IFS Cloud: read data, look up screens and the data dictionary, run read-only SQL, and make safe, confirmed configuration changes as the signed-in user.",
+  "main": "dist/server.js",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/test.mjs",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "keywords": [
+    "mcp",
+    "claude",
+    "ifs-cloud",
+    "erp",
+    "odata"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  },
+  "bin": {
+    "ifs-cloud-claude-connector": "dist/server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ascheeka12/ifs-cloud-claude-connector.git"
+  }
+}

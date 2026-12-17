@@ -1,0 +1,170 @@
+{
+  "manifest_version": "0.3",
+  "name": "ifs-cloud-claude-connector",
+  "display_name": "IFS Cloud Claude Connector",
+  "version": "0.1.0",
+  "description": "Work in IFS Cloud as yourself: data, screens, data dictionary, read-only SQL, CSV export and confirmed configuration changes.",
+  "long_description": "Connects Claude to your IFS Cloud environments with your own IFS sign-in (Microsoft single sign-on works as usual) and your own IFS permissions.\n\n- **Ask about your data**: read any projection, run read-only SQL, export to CSV.\n- **Find your way**: screens and menu paths, the data dictionary, projection summaries, reusable guides.\n- **Change safely**: Quick Reports, custom fields and custom events. Every change is a dry run first and runs only after you confirm. Production is never changed, and applied changes are logged on your PC.\n\nSetup: an IFS administrator creates one IAM client per environment (see the README), then enter your environment host names below.\n\nIndependent project; not affiliated with or endorsed by IFS.",
+  "author": {
+    "name": "Ashok Kumar Saini",
+    "url": "https://github.com/ascheeka12"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ascheeka12/ifs-cloud-claude-connector.git"
+  },
+  "homepage": "https://github.com/ascheeka12/ifs-cloud-claude-connector",
+  "documentation": "https://github.com/ascheeka12/ifs-cloud-claude-connector#readme",
+  "support": "https://github.com/ascheeka12/ifs-cloud-claude-connector/issues",
+  "license": "MIT",
+  "keywords": [
+    "ifs-cloud",
+    "erp",
+    "odata",
+    "quick-reports",
+    "custom-fields"
+  ],
+  "server": {
+    "type": "node",
+    "entry_point": "dist/server.js",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/dist/server.js"
+      ],
+      "env": {
+        "IFS_ENVIRONMENTS": "${user_config.environments}",
+        "IFS_READ_ONLY": "${user_config.read_only}",
+        "IFS_CONNECTOR_GUIDES": "${user_config.guides_folder}"
+      }
+    }
+  },
+  "user_config": {
+    "environments": {
+      "type": "string",
+      "title": "IFS environments",
+      "description": "Host names, comma separated, e.g. yourcompany-uat.ifs.cloud, yourcompany-cfg.ifs.cloud. Each is named after its stage (-uat is UAT). Production hosts are not used. More options (ports, production read access) go in config.json - see the README.",
+      "required": true
+    },
+    "read_only": {
+      "type": "string",
+      "title": "Read-only environments (optional)",
+      "description": "Names whose changes always stay dry runs, comma separated (e.g. CFG), or * for all.",
+      "required": false,
+      "default": ""
+    },
+    "guides_folder": {
+      "type": "directory",
+      "title": "Your guides folder (optional)",
+      "description": "Where your own guides are saved. Default: .ifs-claude-connector/guides in your user folder.",
+      "required": false
+    }
+  },
+  "tools": [
+    {
+      "name": "ifs_environments",
+      "description": "Configured environments and sign-in status"
+    },
+    {
+      "name": "ifs_setup_help",
+      "description": "One-time setup steps and the IAM client to create"
+    },
+    {
+      "name": "ifs_sign_in",
+      "description": "Sign in through IFS (Microsoft SSO works)"
+    },
+    {
+      "name": "ifs_sign_out",
+      "description": "Forget the sign-in on this PC"
+    },
+    {
+      "name": "ifs_check",
+      "description": "Which tools work on this IFS release"
+    },
+    {
+      "name": "ifs_guide",
+      "description": "Find the guide for an IFS task"
+    },
+    {
+      "name": "ifs_guide_save",
+      "description": "Save your own guide"
+    },
+    {
+      "name": "ifs_describe",
+      "description": "IFS data dictionary: LUs, views, columns"
+    },
+    {
+      "name": "ifs_find_screen",
+      "description": "Find a screen, its menu path and projection"
+    },
+    {
+      "name": "ifs_projection_spec",
+      "description": "Summarise a projection"
+    },
+    {
+      "name": "ifs_read",
+      "description": "Read any projection data"
+    },
+    {
+      "name": "ifs_write",
+      "description": "Create/change/delete a record (dry run first)"
+    },
+    {
+      "name": "ifs_sql",
+      "description": "Read-only SQL with your privileges"
+    },
+    {
+      "name": "ifs_export_csv",
+      "description": "Export rows to a CSV file"
+    },
+    {
+      "name": "ifs_quick_report",
+      "description": "Quick Reports: list, show, create, change, publish, delete"
+    },
+    {
+      "name": "ifs_events",
+      "description": "Show custom events"
+    },
+    {
+      "name": "ifs_event_create",
+      "description": "Create a custom event (dry run first)"
+    },
+    {
+      "name": "ifs_event_action_update",
+      "description": "Change an event action (dry run first)"
+    },
+    {
+      "name": "ifs_custom_fields",
+      "description": "Show custom fields"
+    },
+    {
+      "name": "ifs_custom_field_create",
+      "description": "Create a custom field (dry run first)"
+    },
+    {
+      "name": "ifs_custom_fields_publish",
+      "description": "Publish custom fields (dry run first)"
+    }
+  ],
+  "prompts": [
+    {
+      "name": "build_ifs_guide",
+      "description": "Work out an IFS process and save it as a reusable guide",
+      "arguments": [
+        "process",
+        "guide_name"
+      ],
+      "text": "Build an IFS guide for: ${arguments.process}"
+    }
+  ],
+  "compatibility": {
+    "platforms": [
+      "win32",
+      "darwin",
+      "linux"
+    ],
+    "runtimes": {
+      "node": ">=20.0.0"
+    }
+  }
+}

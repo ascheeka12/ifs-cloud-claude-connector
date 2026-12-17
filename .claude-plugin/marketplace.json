@@ -1,0 +1,11 @@
+{
+  "name": "ifs-claude-tools",
+  "owner": { "name": "Ashok Kumar Saini", "url": "https://github.com/ascheeka12" },
+  "plugins": [
+    {
+      "name": "ifs-cloud-claude-connector",
+      "source": "./",
+      "description": "Work in IFS Cloud from Claude as yourself, with dry-run-first changes and production protection."
+    }
+  ]
+}

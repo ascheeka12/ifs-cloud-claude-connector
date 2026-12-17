@@ -1,4 +1,4 @@
-# IFS Cloud Claude Connector
+# IFS Cloud Connector
 
 **Work in IFS Cloud from Claude, Codex or any MCP-capable AI app, as yourself.** Ask about your data, find screens, look up the data dictionary, run read-only SQL, export to Excel, and make configuration changes that you review before they happen.
 

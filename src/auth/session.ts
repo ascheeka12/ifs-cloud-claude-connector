@@ -381,7 +381,7 @@ function page(res: http.ServerResponse, ok: boolean, message: string) {
   const safe = message.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   res.writeHead(ok ? 200 : 400, { "Content-Type": "text/html; charset=utf-8" });
   res.end(
-    `<!doctype html><meta charset="utf-8"><title>IFS Cloud Claude Connector</title>` +
+    `<!doctype html><meta charset="utf-8"><title>IFS Cloud Connector</title>` +
       `<body style="font:16px system-ui,Segoe UI,sans-serif;max-width:560px;margin:64px auto;color:#222">` +
       `<h2 style="color:${ok ? "#1a7f37" : "#b42318"}">${ok ? "Signed in" : "Not signed in"}</h2><p>${safe}</p>` +
       `<p style="color:#666">You can close this tab and return to your AI app.</p></body>`,

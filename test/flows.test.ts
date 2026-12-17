@@ -124,3 +124,9 @@ test("MCP: tools are listed and callable over the protocol", async () => {
   assert.match(JSON.stringify(guides.content), /odata-basics/);
   await client.close();
 });
+
+test("dry run shows keys decoded", async () => {
+  const ifs = new FakeIfs().on("GET", /^CustomerHandling\.svc\/CustomerSet\(/, () => ({ body: { Name: "A" } }));
+  const dry = await write.run({ conns: ifs.connections() }, { method: "DELETE", path: "CustomerHandling.svc/CustomerSet(CustomerId='A%20B')" });
+  assert.match(dry, /CustomerSet\(CustomerId='A B'\)/);
+});

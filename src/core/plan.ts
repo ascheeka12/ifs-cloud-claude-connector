@@ -11,6 +11,15 @@ import { call, explain, shortPath, type IfsRequest, type IfsResponse } from "../
 import { writeAudit } from "./audit.js";
 import { cell } from "./format.js";
 
+/** Paths are shown to people decoded (key values are URL-encoded on the wire). */
+function readable(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
 export class StopPlan extends Error {
   constructor(reason: string) {
     super(reason);
@@ -48,7 +57,7 @@ export class ChangePlan {
    */
   async step(label: string, req: IfsRequest, opts: { okStatuses?: number[]; optional?: boolean } = {}): Promise<IfsResponse | null> {
     const n = ++this.count;
-    const shown = `${req.method || "GET"} ${shortPath(req.base || "projection", req.path)}${req.body !== undefined ? "  " + cell(req.body, 700) : ""}`;
+    const shown = `${req.method || "GET"} ${readable(shortPath(req.base || "projection", req.path))}${req.body !== undefined ? "  " + cell(req.body, 700) : ""}`;
     if (!this.applying) {
       this.lines.push(`${n}. ${label}\n     ${shown}`);
       return null;

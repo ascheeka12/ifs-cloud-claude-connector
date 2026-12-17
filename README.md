@@ -8,6 +8,8 @@ Independent project · Node.js 20+ · runs locally on your PC · MIT license · 
 
 ---
 
+<p align="center"><img src="docs/images/setup-flow.svg" alt="First-time setup in 5 steps: IFS admin creates the IAM client, install, add your host, sign in, ask Claude" width="900"></p>
+
 ## How it works
 
 ```
@@ -33,6 +35,22 @@ Claude (Desktop or Code)  ──MCP/stdio──▶  connector on your PC  ──
 | "Create a Quick Report for overdue deliveries" | Tests the SQL, shows a dry run, creates it after you confirm (`ifs_quick_report`) |
 | "Add a text field 'Delivery note' to customer orders" | Dry run, then create + approve (+ publish) (`ifs_custom_field_create`) |
 | "When an order is released, log it in my table" | Dry run, then a custom event with an Execute Online SQL action (`ifs_event_create`) |
+
+### What it looks like
+
+The examples below are real connector output, produced against a simulated IFS with made-up data (fictional company "acme", user JANE).
+
+**Where is a screen?** Menu path, projection and a direct link. Screens you have no permission for are marked.
+
+<img src="docs/images/02-find-screen.png" alt="ifs_find_screen result: menu paths and links for customer order screens" width="800">
+
+**Questions answered with read-only SQL**, run with your own IFS privileges:
+
+<img src="docs/images/03-sql.png" alt="ifs_sql result: top 5 customers by open order value" width="800">
+
+**Changes are a dry run first.** Claude shows you exactly what it will do, and does it only after you say yes:
+
+<img src="docs/images/04-dry-run.png" alt="ifs_custom_field_create dry run listing the four IFS calls it would make" width="800">
 
 ## Install
 
@@ -115,6 +133,20 @@ An IFS administrator creates one **public IAM client** per environment. In IFS g
 | Redirect URIs | `http://127.0.0.1:47901/signed-in` |
 
 Ask Claude to run `ifs_setup_help`: it prints the same values, plus a single REST call that creates the client. One client serves everyone, and each person still gets only their own IFS permissions.
+
+## First run
+
+1. Start a new Claude session and ask: **"Which IFS environments are set up?"** You should see your environment(s):
+
+   <img src="docs/images/01-environments.png" alt="ifs_environments result showing UAT signed in" width="760">
+
+2. Ask anything, e.g. **"Run ifs_check on UAT"**. The first time, your browser opens IFS's sign-in page. Sign in as usual (with Microsoft SSO if your company uses it). You then see:
+
+   <img src="docs/images/05-signed-in.png" alt="Browser page: Signed in to UAT as JANE. You can close this tab and return to Claude." width="420">
+
+   *If the sign-in page says "Invalid parameter: redirect_uri", the IAM client above is missing or its Redirect URI differs.*
+
+3. Close the tab and go back to Claude; it carries on by itself. On Windows you stay signed in between sessions.
 
 ## Tools
 

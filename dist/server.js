@@ -37870,6 +37870,13 @@ function writeCsv(file2, content, overwrite) {
 }
 
 // src/core/plan.ts
+function readable(path7) {
+  try {
+    return decodeURIComponent(path7);
+  } catch {
+    return path7;
+  }
+}
 var StopPlan = class extends Error {
   constructor(reason) {
     super(reason);
@@ -37902,7 +37909,7 @@ var ChangePlan = class {
    */
   async step(label, req, opts = {}) {
     const n = ++this.count;
-    const shown = `${req.method || "GET"} ${shortPath(req.base || "projection", req.path)}${req.body !== void 0 ? "  " + cell(req.body, 700) : ""}`;
+    const shown = `${req.method || "GET"} ${readable(shortPath(req.base || "projection", req.path))}${req.body !== void 0 ? "  " + cell(req.body, 700) : ""}`;
     if (!this.applying) {
       this.lines.push(`${n}. ${label}
      ${shown}`);

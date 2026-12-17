@@ -13,7 +13,7 @@ import { eventTools } from "./tools/events.js";
 import { customFieldTools } from "./tools/customFields.js";
 import { quickReportTools } from "./tools/quickReports.js";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.1.1";
 
 export function allTools(): Tool<z.ZodRawShape>[] {
   const list: Tool<z.ZodRawShape>[] = [

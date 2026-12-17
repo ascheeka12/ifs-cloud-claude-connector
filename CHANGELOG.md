@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 - 2026-12-17
 
 - IFS "Cached Service metadata is outdated" (MI_MODIFIED_ERROR) answers are retried up to 4 times over about 10 seconds instead of once.
 - Dry runs show record keys decoded.

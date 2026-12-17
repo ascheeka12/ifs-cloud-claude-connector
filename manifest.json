@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "ifs-cloud-claude-connector",
   "display_name": "IFS Cloud Claude Connector",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Work in IFS Cloud as yourself: data, screens, data dictionary, read-only SQL, CSV export and confirmed configuration changes.",
   "long_description": "Connects Claude to your IFS Cloud environments with your own IFS sign-in (Microsoft single sign-on works as usual) and your own IFS permissions.\n\n- **Ask about your data**: read any projection, run read-only SQL, export to CSV.\n- **Find your way**: screens and menu paths, the data dictionary, projection summaries, reusable guides.\n- **Change safely**: Quick Reports, custom fields and custom events. Every change is a dry run first and runs only after you confirm. Production is never changed, and applied changes are logged on your PC.\n\nSetup: an IFS administrator creates one IAM client per environment (see the README), then enter your environment host names below, or choose a settings folder that has a config.json.\n\nIndependent project; not affiliated with or endorsed by IFS.",
   "author": {

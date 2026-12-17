@@ -1,5 +1,5 @@
 /**
- * IFS Cloud Claude Connector - MCP server over stdio.
+ * IFS Cloud Claude Connector - MCP server over stdio, for Claude, Codex or any MCP client.
  * stdout carries the MCP protocol only; diagnostics go to stderr.
  */
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";

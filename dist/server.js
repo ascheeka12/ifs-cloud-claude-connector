@@ -28994,7 +28994,7 @@ var IfsSession = class {
           return;
         }
         if (finished) {
-          page(res, !!this.tokens, this.tokens ? `Already signed in as ${this.tokens.user}.` : "This sign-in has ended. Ask Claude to sign in again.");
+          page(res, !!this.tokens, this.tokens ? `Already signed in as ${this.tokens.user}.` : "This sign-in has ended. Ask your AI app to sign in again.");
           return;
         }
         const error62 = u.searchParams.get("error");
@@ -29075,7 +29075,7 @@ function page(res, ok, message) {
   const safe = message.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   res.writeHead(ok ? 200 : 400, { "Content-Type": "text/html; charset=utf-8" });
   res.end(
-    `<!doctype html><meta charset="utf-8"><title>IFS Cloud Claude Connector</title><body style="font:16px system-ui,Segoe UI,sans-serif;max-width:560px;margin:64px auto;color:#222"><h2 style="color:${ok ? "#1a7f37" : "#b42318"}">${ok ? "Signed in" : "Not signed in"}</h2><p>${safe}</p><p style="color:#666">You can close this tab and return to Claude.</p></body>`
+    `<!doctype html><meta charset="utf-8"><title>IFS Cloud Claude Connector</title><body style="font:16px system-ui,Segoe UI,sans-serif;max-width:560px;margin:64px auto;color:#222"><h2 style="color:${ok ? "#1a7f37" : "#b42318"}">${ok ? "Signed in" : "Not signed in"}</h2><p>${safe}</p><p style="color:#666">You can close this tab and return to your AI app.</p></body>`
   );
 }
 
@@ -37768,7 +37768,7 @@ var setupHelp = tool({
       `   { "environments": { "${name}": { "host": "${host}" } } }`,
       '   Optional: "readOnly": true keeps every change a dry run there; "sqlHelper": false turns off read-only SQL.',
       '   Production hosts (<company>.ifs.cloud) are refused unless the entry sets "allowProduction": true, and are then read only.',
-      "   In Claude Desktop you can instead fill in the extension's IFS environments setting.",
+      "   In Claude Desktop you can instead fill in the extension's IFS environments setting; in Codex or another MCP client, set IFS_ENVIRONMENTS.",
       "",
       "2. An IFS administrator creates a public IAM client (no secret):",
       "   Solution Manager > Access Control > Identity and Access Manager > IAM Clients > New:",
@@ -37778,7 +37778,7 @@ var setupHelp = tool({
       "   " + JSON.stringify({ ClientStruct: client }),
       "   One client serves every user of the connector on that environment; each user still gets only their own IFS permissions.",
       "",
-      "3. Ask Claude anything about IFS (or run ifs_sign_in). Your browser opens the normal IFS sign-in -",
+      "3. Ask your AI app anything about IFS (or run ifs_sign_in). Your browser opens the normal IFS sign-in -",
       "   with Microsoft single sign-on it is usually one click - and the tab confirms when you are signed in.",
       "",
       `If port ${port} is taken on this PC, set "port" for the environment and use that number in the client's redirect URI.`,
@@ -39113,7 +39113,7 @@ var quickReport = tool({
 var quickReportTools = [quickReport];
 
 // src/server.ts
-var VERSION = "0.1.1";
+var VERSION = "0.2.0";
 function allTools() {
   const list = [
     environments,

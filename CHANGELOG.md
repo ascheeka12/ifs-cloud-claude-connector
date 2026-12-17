@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0 - 2026-12-17
+
+- Works with any MCP client, not only Claude: a Codex plugin (`.codex-plugin`, marketplace `ifs-tools`) runs the same `dist/server.js`, plus setup for VS Code, Cursor and other clients.
+- Messages and the sign-in page say "your AI app" instead of "Claude". Settings folder, client ID and the SQL helper report are unchanged, so existing setups keep working.
+
 ## 0.1.1 - 2026-12-17
 
 - IFS "Cached Service metadata is outdated" (MI_MODIFIED_ERROR) answers are retried up to 4 times over about 10 seconds instead of once.

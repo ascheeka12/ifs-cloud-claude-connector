@@ -1,5 +1,5 @@
 /**
- * Remembering a sign-in between Claude sessions.
+ * Remembering a sign-in between sessions (of any AI app that runs the connector).
  *
  * Only the refresh token is kept, encrypted with Windows DPAPI for the current
  * Windows user (it cannot be read by another account or on another PC). On

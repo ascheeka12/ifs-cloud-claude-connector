@@ -1,10 +1,10 @@
 # IFS Cloud Claude Connector
 
-**Work in IFS Cloud from Claude, as yourself.** Ask about your data, find screens, look up the data dictionary, run read-only SQL, export to Excel, and make configuration changes that you review before they happen.
+**Work in IFS Cloud from Claude, Codex or any MCP-capable AI app, as yourself.** Ask about your data, find screens, look up the data dictionary, run read-only SQL, export to Excel, and make configuration changes that you review before they happen.
 
 Independent project · Node.js 20+ · runs locally on your PC · MIT license · not affiliated with or endorsed by IFS
 
-[Install](#install) · [Set up IFS](#one-time-setup-in-ifs) · [What you can ask](#what-you-can-ask) · [Tools](#tools) · [Safety](#safety) · [Troubleshooting](#troubleshooting)
+[Install](#install) · [Codex and other AI apps](#codex-and-other-ai-apps) · [Set up IFS](#one-time-setup-in-ifs) · [What you can ask](#what-you-can-ask) · [Tools](#tools) · [Safety](#safety) · [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -13,15 +13,15 @@ Independent project · Node.js 20+ · runs locally on your PC · MIT license · 
 ## How it works
 
 ```
-Claude (Desktop or Code)  ──MCP/stdio──▶  connector on your PC  ──HTTPS + your token──▶  IFS Cloud
+Claude, Codex or any MCP client  ──MCP/stdio──▶  connector on your PC  ──HTTPS + your token──▶  IFS Cloud
                                                │
                                      IFS sign-in in your browser
                                    (Microsoft SSO works as usual)
 ```
 
-- You sign in through IFS's normal sign-in page. Claude only sees what **your** IFS user is allowed to see.
+- You sign in through IFS's normal sign-in page. The AI app only sees what **your** IFS user is allowed to see.
 - No passwords or secrets are stored. On Windows the sign-in is remembered encrypted for your Windows account (DPAPI), so you rarely need to sign in again.
-- Data goes only between your PC and IFS, plus the parts of results that Claude reads to answer you.
+- Data goes only between your PC and IFS, plus the parts of results that the AI app reads to answer you.
 
 ## What you can ask
 
@@ -81,6 +81,43 @@ If your Claude Desktop has no Extensions page, add the server to `claude_desktop
   }
 }
 ```
+
+### Codex and other AI apps
+
+Every app runs the same `dist/server.js`, so the tools, built-in guides and safety rules are identical. Point every app at the same settings folder and they also share your environments, saved guides, remembered sign-in and audit log. Set it once as a user environment variable (skip this if you use the default `~/.ifs-claude-connector`), then restart the AI app:
+
+```powershell
+setx IFS_CONNECTOR_HOME "C:\path\to\your\settings"
+```
+
+**Codex (plugin):**
+
+```powershell
+codex plugin marketplace add ascheeka12/ifs-cloud-claude-connector
+codex plugin add ifs-cloud@ifs-tools
+```
+
+Start a new Codex conversation and ask it to run `ifs_check`. To update later: `codex plugin marketplace upgrade`, then `codex plugin remove ifs-cloud@ifs-tools` and `codex plugin add ifs-cloud@ifs-tools`.
+
+**Codex (config.toml), without the plugin:**
+
+```toml
+[mcp_servers.ifs-cloud]
+command = "node"
+args = ["C:/path/to/ifs-cloud-claude-connector/dist/server.js"]
+env_vars = ["IFS_CONNECTOR_HOME"]
+tool_timeout_sec = 300
+```
+
+**VS Code (GitHub Copilot), `.vscode/mcp.json`:**
+
+```json
+{ "servers": { "ifs-cloud": { "type": "stdio", "command": "node", "args": ["C:/path/to/ifs-cloud-claude-connector/dist/server.js"] } } }
+```
+
+**Cursor, Windsurf, Gemini CLI and other MCP clients:** add a stdio server with command `node` and argument `<path>/dist/server.js` to the client's MCP settings, in the same `mcpServers` form as the Claude Desktop example above. Add `"env": { "IFS_CONNECTOR_HOME": "<settings folder>" }` if the client does not pass your environment variables on.
+
+Use one IFS connector per app: if an app also has another IFS MCP server, disable that one so the tools don't overlap.
 
 ### From source
 

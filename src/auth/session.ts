@@ -1,5 +1,5 @@
 /**
- * Signing in to one IFS Cloud environment as the person using Claude.
+ * Signing in to one IFS Cloud environment as the person using the AI app (Claude, Codex or any MCP client).
  *
  * Flow: OAuth 2.0 authorization code with PKCE against the environment's own
  * IFS IAM (Keycloak) realm, using a public IAM client (no secret). The browser
@@ -294,7 +294,7 @@ export class IfsSession {
           return;
         }
         if (finished) {
-          page(res, !!this.tokens, this.tokens ? `Already signed in as ${this.tokens.user}.` : "This sign-in has ended. Ask Claude to sign in again.");
+          page(res, !!this.tokens, this.tokens ? `Already signed in as ${this.tokens.user}.` : "This sign-in has ended. Ask your AI app to sign in again.");
           return;
         }
         const error = u.searchParams.get("error");
@@ -384,6 +384,6 @@ function page(res: http.ServerResponse, ok: boolean, message: string) {
     `<!doctype html><meta charset="utf-8"><title>IFS Cloud Claude Connector</title>` +
       `<body style="font:16px system-ui,Segoe UI,sans-serif;max-width:560px;margin:64px auto;color:#222">` +
       `<h2 style="color:${ok ? "#1a7f37" : "#b42318"}">${ok ? "Signed in" : "Not signed in"}</h2><p>${safe}</p>` +
-      `<p style="color:#666">You can close this tab and return to Claude.</p></body>`,
+      `<p style="color:#666">You can close this tab and return to your AI app.</p></body>`,
   );
 }

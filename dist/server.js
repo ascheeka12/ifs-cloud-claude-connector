@@ -29212,13 +29212,21 @@ function checkPath(path7) {
   if (p.startsWith("@")) throw new Error(`"${path7}" is not a relative path.`);
   return p;
 }
+var staleRetry = { delaysMs: [1e3, 2e3, 3e3, 4e3] };
+var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function isStaleMetadata(body, text) {
+  const code = body?.error?.code;
+  return code === "MI_MODIFIED_ERROR" || /MI_MODIFIED_ERROR/.test(text || "");
+}
 async function call(session, req) {
   const method = (req.method || "GET").toUpperCase();
   const base = req.base || "projection";
   const path7 = checkPath(req.path);
   const url2 = new URL(session.env.origin + BASES[base] + path7);
   if (url2.origin !== session.env.origin) throw new Error("That path would leave the IFS host; refused.");
-  const attempt = async (retried) => {
+  let staleTries = 0;
+  let renewed = false;
+  const attempt = async () => {
     const token = await session.accessToken();
     const headers = {};
     for (const [k, v] of Object.entries(req.headers || {})) if (CALLER_HEADERS.has(k.toLowerCase())) headers[k] = v;
@@ -29246,17 +29254,20 @@ async function call(session, req) {
     } catch {
     }
     const out = { ok: res.ok, status: res.status, body, text, ms: Date.now() - started, method, path: path7, base, etag: res.headers.get("etag") };
-    if (!retried && !res.ok) {
-      const code = body?.error?.code;
-      if (code === "MI_MODIFIED_ERROR") return attempt(true);
-      if (res.status === 401) {
+    if (!res.ok) {
+      if (isStaleMetadata(body, text) && staleTries < staleRetry.delaysMs.length) {
+        await sleep(staleRetry.delaysMs[staleTries++]);
+        return attempt();
+      }
+      if (res.status === 401 && !renewed) {
+        renewed = true;
         session.expire();
-        return attempt(true);
+        return attempt();
       }
     }
     return out;
   };
-  return attempt(false);
+  return attempt();
 }
 function shortPath(base, path7) {
   return (base === "lobby" ? "lobby/" : "") + path7.split("?")[0];
@@ -37351,7 +37362,7 @@ var EMPTY_COMPLETION_RESULT = {
 // src/ifs/sql.ts
 var QRH = "QuickReportHandling.svc/";
 var SAVE_SPACING_MS = 1100;
-var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+var sleep2 = (ms) => new Promise((r) => setTimeout(r, ms));
 var stateOf = (s) => s.state.sql ??= {};
 function stripComments(sql2) {
   let out = "";
@@ -37448,7 +37459,7 @@ async function saveSql(s, id, sql2) {
   const st = stateOf(s);
   const gap = Date.now() - (st.lastSave || 0);
   const spacing = st.spacingMs ?? SAVE_SPACING_MS;
-  if (gap < spacing) await sleep(spacing - gap);
+  if (gap < spacing) await sleep2(spacing - gap);
   const r = await call(s, { method: "PATCH", path: `${QRH}QuickReportSet(QuickReportId=${encodeURIComponent(id)})`, body: { SqlExpression: sql2 } });
   st.lastSave = Date.now();
   return r;
@@ -38965,11 +38976,11 @@ async function categoryId(s, cat) {
   if (!hit) throw new Error(`No report category "${cat}". Existing: ${all.map((c) => `${c.CategoryId} ${c.Description}`).join("; ")}`);
   return String(hit.CategoryId);
 }
-var sleep2 = (ms) => new Promise((r) => setTimeout(r, ms));
+var sleep3 = (ms) => new Promise((r) => setTimeout(r, ms));
 async function testRun(s, id, params) {
   const args = Object.entries(params || {}).map(([k, v]) => `${k}=${keyLit(v)}`).join(",");
   for (let i = 0; i < 5; i++) {
-    if (i) await sleep2(2e3);
+    if (i) await sleep3(2e3);
     const r = await call(s, { method: "GET", path: `QuickReports.svc/QuickReport_${encodeURIComponent(id)}(${args})?$top=3` });
     if (r.status === 400 && /Cannot find EntitySet/i.test(explain(r))) continue;
     if (!r.ok) return ["Test run failed: " + explain(r)];

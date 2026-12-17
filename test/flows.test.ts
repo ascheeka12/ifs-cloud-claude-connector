@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FakeIfs, HOST, ISSUER, jwt } from "./fake-ifs.js";
-import { Connections } from "../src/ifs/client.js";
+import { Connections, call, staleRetry } from "../src/ifs/client.js";
 import { MemoryVault } from "../src/auth/vault.js";
 import { resolveEntry } from "../src/core/config.js";
 import { write } from "../src/tools/data.js";
@@ -129,4 +129,25 @@ test("dry run shows keys decoded", async () => {
   const ifs = new FakeIfs().on("GET", /^CustomerHandling\.svc\/CustomerSet\(/, () => ({ body: { Name: "A" } }));
   const dry = await write.run({ conns: ifs.connections() }, { method: "DELETE", path: "CustomerHandling.svc/CustomerSet(CustomerId='A%20B')" });
   assert.match(dry, /CustomerSet\(CustomerId='A B'\)/);
+});
+
+test("stale IFS metadata (MI_MODIFIED_ERROR) is retried until it clears", async () => {
+  const saved = staleRetry.delaysMs;
+  staleRetry.delaysMs = [1, 1, 1, 1];
+  try {
+    let n = 0;
+    const stale = { status: 503, body: { error: { code: "MI_MODIFIED_ERROR", message: "Cached Service metadata is outdated. Please try again." } } };
+    const ifs = new FakeIfs().on("GET", /^QuickReports\.svc\/QuickReport_1\(\)/, () => (++n <= 3 ? stale : { body: { value: [{ A: 1 }] } }));
+    const s = ifs.connections().session();
+    const ok = await call(s, { path: "QuickReports.svc/QuickReport_1()" });
+    assert.equal(ok.status, 200);
+    assert.equal(n, 4);
+
+    n = -100; // stays stale: gives up after the configured retries
+    const bad = await call(s, { path: "QuickReports.svc/QuickReport_1()" });
+    assert.equal(bad.status, 503);
+    assert.equal(n, -95);
+  } finally {
+    staleRetry.delaysMs = saved;
+  }
 });

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- IFS "Cached Service metadata is outdated" (MI_MODIFIED_ERROR) answers are retried up to 4 times over about 10 seconds instead of once.
+- Dry runs show record keys decoded.
+- Claude Desktop extension: optional settings folder.
+
 ## 0.1.0 - 2026-12-17
 
 First version.

@@ -108,6 +108,20 @@ export function checkPath(path: string): string {
   return p;
 }
 
+/**
+ * IFS answers MI_MODIFIED_ERROR (often as HTTP 503) while it rebuilds a projection's
+ * cached metadata, e.g. right after a Quick Report is saved. It clears within seconds,
+ * so such calls are repeated after these pauses. Tests may shorten them.
+ */
+export const staleRetry = { delaysMs: [1000, 2000, 3000, 4000] };
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function isStaleMetadata(body: unknown, text: string): boolean {
+  const code = (body as { error?: { code?: string } })?.error?.code;
+  return code === "MI_MODIFIED_ERROR" || /MI_MODIFIED_ERROR/.test(text || "");
+}
+
 export async function call(session: IfsSession, req: IfsRequest): Promise<IfsResponse> {
   const method = (req.method || "GET").toUpperCase() as NonNullable<IfsRequest["method"]>;
   const base: Base = req.base || "projection";
@@ -115,7 +129,9 @@ export async function call(session: IfsSession, req: IfsRequest): Promise<IfsRes
   const url = new URL(session.env.origin + BASES[base] + path);
   if (url.origin !== session.env.origin) throw new Error("That path would leave the IFS host; refused.");
 
-  const attempt = async (retried: boolean): Promise<IfsResponse> => {
+  let staleTries = 0;
+  let renewed = false;
+  const attempt = async (): Promise<IfsResponse> => {
     const token = await session.accessToken();
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(req.headers || {})) if (CALLER_HEADERS.has(k.toLowerCase())) headers[k] = v;
@@ -144,17 +160,20 @@ export async function call(session: IfsSession, req: IfsRequest): Promise<IfsRes
       /* not JSON */
     }
     const out: IfsResponse = { ok: res.ok, status: res.status, body, text, ms: Date.now() - started, method, path, base, etag: res.headers.get("etag") };
-    if (!retried && !res.ok) {
-      const code = (body as { error?: { code?: string } })?.error?.code;
-      if (code === "MI_MODIFIED_ERROR") return attempt(true); // IFS metadata cache was stale
-      if (res.status === 401) {
+    if (!res.ok) {
+      if (isStaleMetadata(body, text) && staleTries < staleRetry.delaysMs.length) {
+        await sleep(staleRetry.delaysMs[staleTries++]);
+        return attempt();
+      }
+      if (res.status === 401 && !renewed) {
+        renewed = true;
         session.expire();
-        return attempt(true);
+        return attempt();
       }
     }
     return out;
   };
-  return attempt(false);
+  return attempt();
 }
 
 export function shortPath(base: Base, path: string): string {

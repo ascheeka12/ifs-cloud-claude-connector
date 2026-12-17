@@ -66,7 +66,7 @@ Then create your settings file (next section) and start a new Claude Code sessio
 ### Claude Desktop
 
 1. Download `ifs-cloud-claude-connector.mcpb` from the [latest release](https://github.com/ascheeka12/ifs-cloud-claude-connector/releases) and open it (or drag it into **Settings → Extensions**).
-2. Enter your environment host names, e.g. `yourcompany-uat.ifs.cloud, yourcompany-cfg.ifs.cloud`.
+2. Either enter your environment host names, e.g. `yourcompany-uat.ifs.cloud, yourcompany-cfg.ifs.cloud`, or choose a **settings folder** that contains your `config.json` (needed for options such as `clientId`). The settings folder also keeps your remembered sign-in, audit log and guides.
 
 If your Claude Desktop has no Extensions page, add the server to `claude_desktop_config.json` instead (quit Claude Desktop from the tray first):
 

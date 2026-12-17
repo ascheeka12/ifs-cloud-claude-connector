@@ -4,7 +4,7 @@
   "display_name": "IFS Cloud Claude Connector",
   "version": "0.1.0",
   "description": "Work in IFS Cloud as yourself: data, screens, data dictionary, read-only SQL, CSV export and confirmed configuration changes.",
-  "long_description": "Connects Claude to your IFS Cloud environments with your own IFS sign-in (Microsoft single sign-on works as usual) and your own IFS permissions.\n\n- **Ask about your data**: read any projection, run read-only SQL, export to CSV.\n- **Find your way**: screens and menu paths, the data dictionary, projection summaries, reusable guides.\n- **Change safely**: Quick Reports, custom fields and custom events. Every change is a dry run first and runs only after you confirm. Production is never changed, and applied changes are logged on your PC.\n\nSetup: an IFS administrator creates one IAM client per environment (see the README), then enter your environment host names below.\n\nIndependent project; not affiliated with or endorsed by IFS.",
+  "long_description": "Connects Claude to your IFS Cloud environments with your own IFS sign-in (Microsoft single sign-on works as usual) and your own IFS permissions.\n\n- **Ask about your data**: read any projection, run read-only SQL, export to CSV.\n- **Find your way**: screens and menu paths, the data dictionary, projection summaries, reusable guides.\n- **Change safely**: Quick Reports, custom fields and custom events. Every change is a dry run first and runs only after you confirm. Production is never changed, and applied changes are logged on your PC.\n\nSetup: an IFS administrator creates one IAM client per environment (see the README), then enter your environment host names below, or choose a settings folder that has a config.json.\n\nIndependent project; not affiliated with or endorsed by IFS.",
   "author": {
     "name": "Ashok Kumar Saini",
     "url": "https://github.com/ascheeka12"
@@ -33,6 +33,7 @@
         "${__dirname}/dist/server.js"
       ],
       "env": {
+        "IFS_CONNECTOR_HOME": "${user_config.settings_folder}",
         "IFS_ENVIRONMENTS": "${user_config.environments}",
         "IFS_READ_ONLY": "${user_config.read_only}",
         "IFS_CONNECTOR_GUIDES": "${user_config.guides_folder}"
@@ -40,11 +41,17 @@
     }
   },
   "user_config": {
+    "settings_folder": {
+      "type": "directory",
+      "title": "Settings folder (optional)",
+      "description": "Folder holding your config.json (environments, client ID and other options), remembered sign-ins, audit log and guides. Leave empty to use .ifs-claude-connector in your user folder.",
+      "required": false
+    },
     "environments": {
       "type": "string",
-      "title": "IFS environments",
+      "title": "IFS environments (optional if config.json has them)",
       "description": "Host names, comma separated, e.g. yourcompany-uat.ifs.cloud, yourcompany-cfg.ifs.cloud. Each is named after its stage (-uat is UAT). Production hosts are not used. More options (ports, production read access) go in config.json - see the README.",
-      "required": true
+      "required": false
     },
     "read_only": {
       "type": "string",

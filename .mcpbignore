@@ -10,3 +10,4 @@ package-lock.json
 .codex-plugin/
 .codex-mcp.json
 .agents/
+release/

@@ -247,4 +247,20 @@ npm test            # offline tests against a simulated IFS
 npm run build       # dist/server.js + dist/guides
 ```
 
+### One folder for every app
+
+This folder is the only source for Claude, Codex and every other MCP client: they all run `dist/server.js` from here. To make a change:
+
+```powershell
+# 1. edit src/ (or guides/), then:
+npm run set-version -- 0.3.0   # only for a new version: sets it in all five places
+npm run package                # typecheck, tests, build, then release/ifs-cloud-connector-claude-<version>.zip
+npm run codex                  # reinstall in Codex from this folder (quit Codex first)
+```
+
+2. Upload `release/ifs-cloud-connector-claude-<version>.zip` to Claude in place of the previous upload.
+3. Commit, push and tag `v<version>`: GitHub builds the Claude Desktop `.mcpb` release and other people can install from the repository.
+
+Your settings (environments, client ID, remembered sign-in, guides, audit log) stay in your settings folder, never in this repository. Every app finds it through `IFS_CONNECTOR_HOME`.
+
 The source is in `src/`: `auth/` (sign-in), `ifs/` (HTTP client, SQL helper, capability check), `core/` (config, dry-run plans, audit, CSV) and `tools/` (one file per area). [docs/ifs-api-notes.md](docs/ifs-api-notes.md) records how IFS Cloud behaves and the call sequences the tools use.

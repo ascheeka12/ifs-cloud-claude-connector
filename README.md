@@ -132,6 +132,10 @@ An IFS administrator creates one **public IAM client** per environment. In IFS g
 | Direct Access Grants Enabled | No |
 | Redirect URIs | `http://127.0.0.1:47901/signed-in` |
 
+It looks like this when done (Enabled and Public Client on, Service Accounts and Direct Access Grants off):
+
+<img src="docs/images/iam-client.png" alt="IFS IAM client form: Client ID CLAUDE_CONNECTOR, Enabled and Public Client on, Service Accounts and Direct Access Grants off, Redirect Uri http://127.0.0.1:47901/signed-in" width="900">
+
 Ask Claude to run `ifs_setup_help`: it prints the same values, plus a single REST call that creates the client. One client serves everyone, and each person still gets only their own IFS permissions.
 
 ## First run

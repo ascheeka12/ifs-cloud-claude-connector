@@ -37402,6 +37402,7 @@ function stripComments(sql2) {
 function isReadOnlyQuery(sql2) {
   return /^(select|with)\b/i.test(sql2);
 }
+var TAKEN = /&(?![\s%']|$)/g;
 function fillParams(sql2, params = {}) {
   const given = new Map(Object.entries(params).map(([k, v]) => [k.replace(/^&/, "").toUpperCase(), String(v).replace(/'/g, "''")]));
   const unused = new Set(given.keys());
@@ -37411,14 +37412,26 @@ function fillParams(sql2, params = {}) {
     unused.delete(name.toUpperCase());
     return value;
   };
-  const literal2 = (text) => text.includes("&") ? `('${text.split("&").join("'||CHR(38)||'")}')` : `'${text}'`;
-  const out = sql2.replace(/'(?:[^']|'')*'|"[^"]*"|&(?:AO|APPOWNER)\.|&(?:\[[^\]']*\])?([A-Za-z_][A-Za-z0-9_]*)/gi, (part, name) => {
-    if (part[0] === '"') return part;
-    if (part[0] === "'") return literal2(part.slice(1, -1).replace(/&(?:\[[^\]']*\])?([A-Za-z_][A-Za-z0-9_]*)/g, (_, inside) => valueOf(inside)));
+  const literal2 = (text) => {
+    const pieces = text.split(TAKEN);
+    return pieces.length > 1 ? `('${pieces.join("'||CHR(38)||'")}')` : `'${text}'`;
+  };
+  const fill = (text) => {
+    let filled = -1;
+    return text.replace(/&(?:\[[^\]']*\])?(\w+)/g, (all, name, at) => {
+      const plain = all[1] !== "[" && at !== filled && /[\p{L}\p{N}]$/u.test(text.slice(0, at)) && !given.has(name.toUpperCase());
+      if (plain) return all;
+      filled = at + all.length;
+      return valueOf(name);
+    });
+  };
+  const out = sql2.replace(/'(?:[^']|'')*'|"[^"]*"|(?<![\w$#])&(?:AO|APPOWNER)\.|&(?:\[[^\]']*\])?(\w+)/gi, (part, name) => {
+    if (part[0] === '"') return part.replace(TAKEN, "_");
+    if (part[0] === "'") return literal2(fill(part.slice(1, -1)));
     return name === void 0 ? "" : literal2(valueOf(name));
   });
   if (unused.size) throw new Error(`params has a value for ${[...unused].join(", ")}, but the SQL has no &${[...unused][0]}.`);
-  if (out.includes("&")) throw new Error("IFS takes every & in SQL for a parameter. Use it only inside a text, or as &NAME with a value in params.");
+  if (out.search(TAKEN) >= 0) throw new Error("Outside a text an & is only possible as &NAME with a value in params.");
   return out;
 }
 var columnKey = (name) => String(name).toUpperCase().replace(/[^A-Z0-9_]/g, "_");
@@ -39231,7 +39244,7 @@ var quickReport = tool({
 var quickReportTools = [quickReport];
 
 // src/server.ts
-var VERSION = "0.2.1";
+var VERSION = "0.2.2";
 function allTools() {
   const list = [
     environments,

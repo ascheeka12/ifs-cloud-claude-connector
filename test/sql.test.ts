@@ -125,18 +125,29 @@ test("SQL: values of &NAME parameters are written into the statement", () => {
   same("select '&WORD' w from dual", { WORD: "it's" }, "select 'it''s' w from dual");
   same("select * from t where id = &ID and name like '%&[M]NAME%'", { id: "5", "&Name": "x" }, "select * from t where id = '5' and name like '%x%'");
   same("select '&A' a, '&AB' b from dual", { A: "1", AB: "" }, "select '1' a, '' b from dual");
-  same("select $1 from t where a = '&A'", { A: "$& $1" }, "select $1 from t where a = ('$'||CHR(38)||' $1')");
-  // IFS would make a parameter of every &, also of these.
-  same("select 'Smith & Sons' a, '&' b, 'it''s 5&%' c from dual", {}, "select ('Smith '||CHR(38)||' Sons') a, (''||CHR(38)||'') b, ('it''s 5'||CHR(38)||'%') c from dual");
+  same("select $1 from t where a = '&A'", { A: "$& $1" }, "select $1 from t where a = '$& $1'");
   same("select * from t where name = '&NAME'", { NAME: "R&D" }, "select * from t where name = ('R'||CHR(38)||'D')");
   same("select * from &AO.customer_order, &appowner.site", {}, "select * from customer_order, site");
-  const plain = 'select "It\'s" , \'a\'\'b\' from t -- x';
-  same(plain, {}, plain);
 
   assert.throws(() => fillParams("select '&WORD' from dual"), /^Error: &WORD in the SQL has no value: give WORD in params\. For a plain & in a text write CHR\(38\)/);
-  assert.throws(() => fillParams("select 'R&D' from dual", { X: "1" }), /&D in the SQL has no value/);
+  assert.throws(() => fillParams("select 1 from t where a = '&YEAR&MONTH'", { YEAR: "2026" }), /&MONTH in the SQL has no value/);
+  assert.throws(() => fillParams("select 1 from t where a like '%&NAME%' or b = 'x&[M]B'", { NAME: "x" }), /&B in the SQL has no value/);
+  assert.throws(() => fillParams("select &1 from t"), /&1 in the SQL has no value/);
   assert.throws(() => fillParams("select 1 from t", { COMPANY: "10" }), /params has a value for COMPANY, but the SQL has no &COMPANY\./);
-  assert.throws(() => fillParams('select 1 "R&D" from dual'), /takes every & in SQL for a parameter/);
+  assert.throws(() => fillParams("select 1 from t where a = nex&AO.tval"), /&AO in the SQL has no value/, "leaving out the prefix never joins two words");
+});
+
+test("SQL: a plain & stays a plain &", () => {
+  // IFS runs these as they are.
+  for (const sql of ["select 'Smith & Sons' a, '&' b, 'it''s 5&%' c, 'x&''y' d from dual", 'select sum(v) "Sales & Marketing" from t', 'select "It\'s" , \'a\'\'b\' from t -- x']) assert.equal(fillParams(sql), sql);
+  // It would take these for parameters.
+  const same = (sql: string, want: string, params?: Record<string, string>) => assert.equal(fillParams(sql, params), want);
+  same("select * from t where name in ('R&D', 'A&1', 'M&S & Co')", "select * from t where name in (('R'||CHR(38)||'D'), ('A'||CHR(38)||'1'), ('M'||CHR(38)||'S & Co'))");
+  same("select 'a&-b' x, '&(c)' y, 'A&B&C' z from dual", "select ('a'||CHR(38)||'-b') x, (''||CHR(38)||'(c)') y, ('A'||CHR(38)||'B'||CHR(38)||'C') z from dual");
+  same("select 'É&D' x from t where c = '&C'", "select ('É'||CHR(38)||'D') x from t where c = '1'", { C: "1" });
+  same("select 'R&D' x from dual", "select 'R1' x from dual", { D: "1" });
+  same('select 1 "R&D" from dual', 'select 1 "R_D" from dual');
+  assert.throws(() => fillParams("select 1 from t where a = 2 &- 1"), /Outside a text an & is only possible as &NAME/);
 });
 
 test("SQL: IFS never gets a parameter, and a server that still expects some is asked again", async () => {

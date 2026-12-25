@@ -186,13 +186,15 @@ have the same ones. Rules:
   page: `SELECT q.* FROM (SELECT 1 AS one FROM dual) m LEFT JOIN (SELECT i.*, ROWNUM AS <MARK> FROM (<sql>) i WHERE ROWNUM <= <n>) q ON 1 = 1 ORDER BY q.<MARK>`.
   A query without rows gives one row with an empty marker, so "no rows" is proven too.
   `WITH` works inside. Otherwise save again with a new marker (max 3 tries).
-- Never let an `&` reach IFS. It makes a parameter of every one, also in `'Smith & Sons'`
-  and in `&AO.CUSTOMER_ORDER`, and refuses calls without them: HTTP 400 "The function
-  import ... has no function with parameters '[...]'". Changed parameters are worse: the
-  servers of an environment learn them one by one. For about ten seconds calls are
-  refused at random, also right after a good answer, and also the calls of the next
-  query without parameters. So write the values into the SQL: a value is always text in
-  IFS, with or without quotes around `&NAME` (`'it''s'`), and a plain `&` is `CHR(38)`.
+- Never let a parameter reach IFS. It takes an `&` for one also in `'R&D'` and in
+  `&AO.CUSTOMER_ORDER`. Only an `&` before a blank, a line break, `%` or an apostrophe is
+  plain text (`'Smith & Sons'`, `'%&%'`, `'&'`, `"Sales & Marketing"`). It refuses calls
+  without the parameters: HTTP 400 "The function import ... has no function with parameters
+  '[...]'". Changed parameters are worse: the servers of an environment learn them one by
+  one. For about ten seconds calls are refused at random, also right after a good answer,
+  and also the calls of the next query without parameters. So write the values into the
+  SQL: a value is always text in IFS, with or without quotes around `&NAME` (`'it''s'`).
+  Write any other `&` in a text as `CHR(38)`.
 - The same answer still comes after another app used parameters. Saving again does not
   help then; repeat the read, for every page, for up to 15 seconds.
 - A save while another app saves fails with ORA-20113 `QuickReport.FND_LOCKED`: try again.

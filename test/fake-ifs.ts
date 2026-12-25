@@ -153,7 +153,7 @@ export class FakeQuickReports {
       this.beforeRead?.(++this.reads);
       const [, args, query] = /\((.*)\)\?(.*)$/.exec(r.path)!;
       const params = Object.fromEntries([...args.matchAll(/(\w+)='((?:[^']|'')*)'/g)].map((m) => [m[1], m[2].replace(/''/g, "'")]));
-      const names = [...new Set([...this.served.matchAll(/&(\w+)/g)].map((m) => m[1]))];
+      const names = [...new Set([...this.served.matchAll(/&(?![\s%']|$)(\w*)/g)].map((m) => m[1]))];
       if (names.sort().join() !== Object.keys(params).sort().join() || this.unaware > 0) {
         this.unaware--;
         return { status: 400, body: { error: { code: "REQUEST_ERROR", message: "Malformed Request.", details: [{ message: `The function import 'QuickReport_${this.id}' has no function with parameters '[${Object.keys(params)}]'.` }] } } };

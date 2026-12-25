@@ -76,12 +76,16 @@ export function isReadOnlyQuery(sql: string): boolean {
   return /^(select|with)\b/i.test(sql);
 }
 
+/** An & that IFS may take for a parameter: any but one before a blank, % or an apostrophe ('Smith & Sons', '%&%', '&'). */
+const TAKEN = /&(?![\s%']|$)/g;
+
 /**
  * Write the values of &NAME (or &[M]NAME) parameters into the statement, so that
- * it holds no & when IFS gets it. IFS makes a parameter of every &, also of the
- * one in 'Smith & Sons', and its servers learn changed parameters one by one
- * within about ten seconds: until then they refuse this query and later ones.
+ * IFS finds none in it: its servers learn changed parameters one by one within
+ * about ten seconds, and until then they refuse this query and later ones.
  * As in IFS, a value is always a text, with or without quotes around &NAME.
+ * IFS also takes the & in 'R&D' for a parameter. Here it is plain text when it
+ * stands between two letters or digits and params has no value of that name.
  */
 export function fillParams(sql: string, params: Record<string, string> = {}): string {
   const given = new Map(Object.entries(params).map(([k, v]) => [k.replace(/^&/, "").toUpperCase(), String(v).replace(/'/g, "''")]));
@@ -92,14 +96,26 @@ export function fillParams(sql: string, params: Record<string, string> = {}): st
     unused.delete(name.toUpperCase());
     return value;
   };
-  const literal = (text: string) => (text.includes("&") ? `('${text.split("&").join("'||CHR(38)||'")}')` : `'${text}'`);
-  const out = sql.replace(/'(?:[^']|'')*'|"[^"]*"|&(?:AO|APPOWNER)\.|&(?:\[[^\]']*\])?([A-Za-z_][A-Za-z0-9_]*)/gi, (part, name?: string) => {
-    if (part[0] === '"') return part;
-    if (part[0] === "'") return literal(part.slice(1, -1).replace(/&(?:\[[^\]']*\])?([A-Za-z_][A-Za-z0-9_]*)/g, (_, inside: string) => valueOf(inside)));
+  const literal = (text: string) => {
+    const pieces = text.split(TAKEN);
+    return pieces.length > 1 ? `('${pieces.join("'||CHR(38)||'")}')` : `'${text}'`;
+  };
+  const fill = (text: string) => {
+    let filled = -1; // where the last parameter ended: in '&YEAR&MONTH' the second one needs a value as well
+    return text.replace(/&(?:\[[^\]']*\])?(\w+)/g, (all, name: string, at: number) => {
+      const plain = all[1] !== "[" && at !== filled && /[\p{L}\p{N}]$/u.test(text.slice(0, at)) && !given.has(name.toUpperCase());
+      if (plain) return all;
+      filled = at + all.length;
+      return valueOf(name);
+    });
+  };
+  const out = sql.replace(/'(?:[^']|'')*'|"[^"]*"|(?<![\w$#])&(?:AO|APPOWNER)\.|&(?:\[[^\]']*\])?(\w+)/gi, (part, name?: string) => {
+    if (part[0] === '"') return part.replace(TAKEN, "_"); // as IFS itself writes such a column name
+    if (part[0] === "'") return literal(fill(part.slice(1, -1)));
     return name === undefined ? "" : literal(valueOf(name)); // &AO.CUSTOMER_ORDER: that schema is the default one
   });
   if (unused.size) throw new Error(`params has a value for ${[...unused].join(", ")}, but the SQL has no &${[...unused][0]}.`);
-  if (out.includes("&")) throw new Error("IFS takes every & in SQL for a parameter. Use it only inside a text, or as &NAME with a value in params.");
+  if (out.search(TAKEN) >= 0) throw new Error("Outside a text an & is only possible as &NAME with a value in params.");
   return out;
 }
 

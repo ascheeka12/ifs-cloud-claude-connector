@@ -87,14 +87,16 @@ test("ifs_write: dry run sends nothing, apply sends with If-Match, read-only blo
 test("read-only SQL: helper report, stale cache detected and re-saved", async () => {
   const ifs = new FakeIfs();
   let saves = 0;
+  let mark = ""; // the marker column this run added to the statement
   ifs.on("GET", /^QuickReportHandling\.svc\/QuickReportSet\?/, () => ({ body: { value: [{ QuickReportId: 42, Description: "Claude Connector SQL JANE", QrType: "SQLStatement" }] } }));
-  ifs.on("PATCH", /^QuickReportHandling\.svc\/QuickReportSet\(QuickReportId=42\)/, () => {
+  ifs.on("PATCH", /^QuickReportHandling\.svc\/QuickReportSet\(QuickReportId=42\)/, (r) => {
     saves++;
-    return { body: { DataTypesAttr: "$ORDER_NO=TEXT\n$TOTAL=NUMBER\n" } };
+    mark = /ROWNUM AS (\w+)/.exec((r.body as { SqlExpression: string }).SqlExpression)![1];
+    return { body: { DataTypesAttr: `$ORDER_NO=TEXT\n$TOTAL=NUMBER\n$${mark}=NUMBER\n` } };
   });
   // The first read answers with the previous query's columns.
   ifs.on("GET", /^QuickReports\.svc\/QuickReport_42/, () =>
-    saves < 2 ? { body: { value: [{ C1_OLD: 1 }] } } : { body: { value: [{ C1_ORDER_NO: "A1", C2_TOTAL: 5 }, { C1_ORDER_NO: "A2", C2_TOTAL: 7 }] } },
+    saves < 2 ? { body: { value: [{ C1_OLD: 1 }] } } : { body: { value: [{ C1_ORDER_NO: "A1", C2_TOTAL: 5, [`C3_${mark}`]: 1 }, { C1_ORDER_NO: "A2", C2_TOTAL: 7, [`C3_${mark}`]: 2 }] } },
   );
   const conns = ifs.connections();
   const s = conns.session();

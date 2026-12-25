@@ -176,12 +176,33 @@ overwrite its SQL, and read the results.
 4. Run: `GET QuickReports.svc/QuickReport_<id>(<PARAM>='..',...)?$top=<n>`.
    Result columns are prefixed (`C1_NAME`...): strip `^C\d+_`.
 
-**Cache race:** IFS versions the generated report projection to the **second**.
-Two saves within one second return the *previous* query's rows. Rules:
-- Wait ≥1.1 s between saves in a session.
-- After saving, read `DataTypesAttr` (lines like `$NAME=TYPE`) to get the expected
-  columns. If the result's columns differ, save again and re-read (max ~3 tries).
+**One report, many queries:** every query of a user goes through the same report,
+also those of other apps and of other copies of the connector. IFS versions the
+generated report projection to the **second**: two saves within one second return the
+*previous* query's rows. Equal column names prove nothing, since two queries often
+have the same ones. Rules:
+- Run queries on one report one at a time, and wait ≥1.1 s between saves.
+- Add a marker column with a random name, and accept only rows that carry it, on every
+  page: `SELECT q.* FROM (SELECT 1 AS one FROM dual) m LEFT JOIN (SELECT i.*, ROWNUM AS <MARK> FROM (<sql>) i WHERE ROWNUM <= <n>) q ON 1 = 1 ORDER BY q.<MARK>`.
+  A query without rows gives one row with an empty marker, so "no rows" is proven too.
+  `WITH` works inside. Otherwise save again with a new marker (max 3 tries).
+- Never let an `&` reach IFS. It makes a parameter of every one, also in `'Smith & Sons'`
+  and in `&AO.CUSTOMER_ORDER`, and refuses calls without them: HTTP 400 "The function
+  import ... has no function with parameters '[...]'". Changed parameters are worse: the
+  servers of an environment learn them one by one. For about ten seconds calls are
+  refused at random, also right after a good answer, and also the calls of the next
+  query without parameters. So write the values into the SQL: a value is always text in
+  IFS, with or without quotes around `&NAME` (`'it''s'`), and a plain `&` is `CHR(38)`.
+- The same answer still comes after another app used parameters. Saving again does not
+  help then; repeat the read, for every page, for up to 15 seconds.
+- A save while another app saves fails with ORA-20113 `QuickReport.FND_LOCKED`: try again.
+- Some statements run only as written (for example some with a LONG column).
+  Then run a marker statement first, compare the columns with `DataTypesAttr` (lines like
+  `$NAME=TYPE`), and check that `SqlExpression` still is this SQL after reading.
   IFS names an expression column by replacing every non `[A-Za-z0-9_]` char with `_`.
+
+**Hidden columns:** IFS leaves columns named `OBJID`, `OBJKEY` and `OBJVERSION` out of the
+rows although `DataTypesAttr` lists them. Select them under another name (`objkey AS object_key`).
 
 Only allow `SELECT` / `WITH` (after stripping comments). Allow turning this
 feature off per environment, since it creates an object in IFS.

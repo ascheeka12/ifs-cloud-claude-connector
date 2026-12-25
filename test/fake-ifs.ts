@@ -77,3 +77,122 @@ export class FakeIfs {
     return new Connections(config, { fetch: this.fetch as typeof fetch, vault, openBrowser: () => true });
   }
 }
+
+export interface FakeTable {
+  columns: string[];
+  rows: unknown[][] | ((params: Record<string, string>) => unknown[][]);
+}
+
+/**
+ * The SQL helper Quick Report, behaving as a live IFS does: one stored SQL text,
+ * answers that may lag behind it, a function whose parameters are the &NAMEs of
+ * the served SQL, a lock while another app saves, OBJID/OBJKEY/OBJVERSION left
+ * out of the rows, and results in pages.
+ */
+export class FakeQuickReports {
+  id = 42;
+  exists = true;
+  /** The SQL text stored in the report, and the one its projection still answers with. */
+  sql = "";
+  served = "";
+  /** Every accepted save, and when it came. */
+  saves: { sql: string; at: number }[] = [];
+  created: Record<string, unknown>[] = [];
+  /** The next saves whose SQL is not served, and the next saves that find the report locked. */
+  lag = 0;
+  locked = 0;
+  lockHits = 0;
+  /** The next reads answered by a server that still expects another query's parameters. */
+  unaware = 0;
+  pageSize = Infinity;
+  /** Rows of a page come in reverse order. */
+  shuffle = false;
+  /** An Oracle message when IFS does not accept this SQL. */
+  refuse?: (sql: string) => string | false;
+  /** Runs before every read with its number, e.g. to save another app's SQL in between. */
+  beforeRead?: (n: number) => void;
+  private reads = 0;
+
+  /** answers: [text that identifies the statement, its result]. */
+  constructor(
+    ifs: FakeIfs,
+    private answers: [string, FakeTable][],
+    opts: Partial<Pick<FakeQuickReports, "sql" | "served" | "lag" | "locked" | "unaware" | "pageSize" | "shuffle" | "refuse" | "beforeRead">> = {},
+  ) {
+    Object.assign(this, opts);
+    const dbError = (message: string) => ({ status: 500, body: { error: { code: "DATABASE_ERROR", message: "Database error occurred.", details: [{ message }] } } });
+    const mine = (path: string) => this.exists && path.includes(`(QuickReportId=${this.id})`);
+    ifs.on("GET", /^QuickReportHandling\.svc\/QuickReportSet\?/, () => ({
+      body: { value: this.exists ? [{ QuickReportId: this.id, Description: "Claude Connector SQL JANE", QrType: "SQLStatement" }] : [] },
+    }));
+    ifs.on("GET", /^QuickReportHandling\.svc\/QuickReportSet\(/, (r) => (mine(r.path) ? { body: { SqlExpression: this.sql, DataTypesAttr: this.derived(this.sql) } } : undefined));
+    ifs.on("POST", /^QuickReportHandling\.svc\/QuickReportVirtualSet$/, (r) => {
+      this.created.push(r.body as Record<string, unknown>);
+      return { body: { Objkey: "NEW" } };
+    });
+    ifs.on("POST", /^QuickReportHandling\.svc\/SaveNewAction$/, () => {
+      this.id++;
+      this.exists = true;
+      return { body: { value: this.id } };
+    });
+    ifs.on("PATCH", /^QuickReportHandling\.svc\/QuickReportSet\(/, (r) => {
+      if (!mine(r.path)) return undefined;
+      if (this.locked > 0) {
+        this.locked--;
+        this.lockHits++;
+        return dbError("ORA-20113: QuickReport.FND_LOCKED: The Quick Report is currently locked by another user.");
+      }
+      const sql = (r.body as { SqlExpression: string }).SqlExpression;
+      const why = this.refuse?.(sql);
+      if (why) return dbError(why);
+      this.save(sql);
+      return { body: { DataTypesAttr: this.derived(sql) } };
+    });
+    ifs.on("GET", /^QuickReports\.svc\/QuickReport_\d+\(/, (r) => {
+      if (!this.exists || !r.path.includes(`QuickReport_${this.id}(`)) return undefined;
+      this.beforeRead?.(++this.reads);
+      const [, args, query] = /\((.*)\)\?(.*)$/.exec(r.path)!;
+      const params = Object.fromEntries([...args.matchAll(/(\w+)='((?:[^']|'')*)'/g)].map((m) => [m[1], m[2].replace(/''/g, "'")]));
+      const names = [...new Set([...this.served.matchAll(/&(\w+)/g)].map((m) => m[1]))];
+      if (names.sort().join() !== Object.keys(params).sort().join() || this.unaware > 0) {
+        this.unaware--;
+        return { status: 400, body: { error: { code: "REQUEST_ERROR", message: "Malformed Request.", details: [{ message: `The function import 'QuickReport_${this.id}' has no function with parameters '[${Object.keys(params)}]'.` }] } } };
+      }
+      const all = this.result(this.served, params).slice(0, Number(/\$top=(\d+)/.exec(query)![1]));
+      const from = Number(/\$skiptoken=(\d+)/.exec(query)?.[1] ?? 0);
+      const page = all.slice(from, from + this.pageSize);
+      if (this.shuffle) page.reverse();
+      const next = from + this.pageSize < all.length ? { "@odata.nextLink": `${ORIGIN}/main/ifsapplications/projection/v1/QuickReports.svc/QuickReport_${this.id}(${args})?$top=${/\$top=(\d+)/.exec(query)![1]}&$skiptoken=${from + this.pageSize}` } : {};
+      return { body: { value: page, ...next } };
+    });
+  }
+
+  /** Store SQL in the report, as the connector or another app that shares it does. */
+  save(sql: string) {
+    this.sql = sql;
+    this.saves.push({ sql, at: Date.now() });
+    if (this.lag > 0) this.lag--;
+    else this.served = sql;
+  }
+
+  private table(sql: string): FakeTable & { mark?: string } {
+    const only = /^SELECT 1 AS (\w+) FROM dual$/.exec(sql)?.[1];
+    if (only) return { columns: [], rows: [[]], mark: only };
+    const hit = this.answers.find(([text]) => sql.includes(text));
+    return { ...(hit?.[1] ?? { columns: ["OLD"], rows: [[1]] }), mark: /ROWNUM AS (\w+)/.exec(sql)?.[1] };
+  }
+
+  private derived(sql: string): string {
+    const t = this.table(sql);
+    return "!QUICK_REPORT\n" + [...t.columns, ...(t.mark ? [t.mark] : [])].map((c) => `$${c}=STRING\n`).join("");
+  }
+
+  private result(sql: string, params: Record<string, string>): Record<string, unknown>[] {
+    const t = this.table(sql);
+    const columns = [...t.columns, ...(t.mark ? [t.mark] : [])];
+    const limit = Number(/ROWNUM <= (\d+)\) q/.exec(sql)?.[1] ?? Infinity);
+    let data = (typeof t.rows === "function" ? t.rows(params) : t.rows).slice(0, limit).map((r, i) => [...r, ...(t.mark ? [i + 1] : [])]);
+    if (t.mark && !data.length) data = [columns.map(() => null)]; // the outer join's row
+    return data.map((r) => Object.fromEntries(r.map((v, i) => [`C${i + 1}_${columns[i].replace(/[^A-Za-z0-9_]/g, "_")}`, v] as const).filter((_, i) => !/^OBJ(ID|KEY|VERSION)$/.test(columns[i]))));
+  }
+}

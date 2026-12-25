@@ -8039,7 +8039,7 @@ function putProp(target, key, value) {
   else
     target[key] = value;
 }
-function mirrorShape(target, source, keys, wrap) {
+function mirrorShape(target, source, keys, wrap2) {
   const raw = sourceShape(source);
   for (const key of keys) {
     const desc = Object.getOwnPropertyDescriptor(raw, key);
@@ -8048,10 +8048,10 @@ function mirrorShape(target, source, keys, wrap) {
     if (desc.get) {
       deferProp(target, key, () => {
         const value = source._zod.def.shape[key];
-        return wrap ? wrap(value, key) : value;
+        return wrap2 ? wrap2(value, key) : value;
       });
     } else
-      putProp(target, key, wrap ? wrap(desc.value, key) : desc.value);
+      putProp(target, key, wrap2 ? wrap2(desc.value, key) : desc.value);
   }
 }
 function mirrorProps(target, source) {
@@ -37360,10 +37360,16 @@ var EMPTY_COMPLETION_RESULT = {
 };
 
 // src/ifs/sql.ts
+import crypto2 from "node:crypto";
 var QRH = "QuickReportHandling.svc/";
 var SAVE_SPACING_MS = 1100;
+var LOCK_TRIES = 4;
+var ANSWER_TRIES = 3;
+var SERVER_TRIES = 25;
+var SERVER_WAIT_MS = 600;
 var sleep2 = (ms) => new Promise((r) => setTimeout(r, ms));
 var stateOf = (s) => s.state.sql ??= {};
+var spacingOf = (s) => stateOf(s).spacingMs ?? SAVE_SPACING_MS;
 function stripComments(sql2) {
   let out = "";
   let i = 0;
@@ -37396,16 +37402,53 @@ function stripComments(sql2) {
 function isReadOnlyQuery(sql2) {
   return /^(select|with)\b/i.test(sql2);
 }
+function fillParams(sql2, params = {}) {
+  const given = new Map(Object.entries(params).map(([k, v]) => [k.replace(/^&/, "").toUpperCase(), String(v).replace(/'/g, "''")]));
+  const unused = new Set(given.keys());
+  const valueOf = (name) => {
+    const value = given.get(name.toUpperCase());
+    if (value === void 0) throw new Error(`&${name} in the SQL has no value: give ${name} in params. For a plain & in a text write CHR(38), e.g. 'R'||CHR(38)||'D'.`);
+    unused.delete(name.toUpperCase());
+    return value;
+  };
+  const literal2 = (text) => text.includes("&") ? `('${text.split("&").join("'||CHR(38)||'")}')` : `'${text}'`;
+  const out = sql2.replace(/'(?:[^']|'')*'|"[^"]*"|&(?:AO|APPOWNER)\.|&(?:\[[^\]']*\])?([A-Za-z_][A-Za-z0-9_]*)/gi, (part, name) => {
+    if (part[0] === '"') return part;
+    if (part[0] === "'") return literal2(part.slice(1, -1).replace(/&(?:\[[^\]']*\])?([A-Za-z_][A-Za-z0-9_]*)/g, (_, inside) => valueOf(inside)));
+    return name === void 0 ? "" : literal2(valueOf(name));
+  });
+  if (unused.size) throw new Error(`params has a value for ${[...unused].join(", ")}, but the SQL has no &${[...unused][0]}.`);
+  if (out.includes("&")) throw new Error("IFS takes every & in SQL for a parameter. Use it only inside a text, or as &NAME with a value in params.");
+  return out;
+}
 var columnKey = (name) => String(name).toUpperCase().replace(/[^A-Z0-9_]/g, "_");
 var bareColumn = (k) => k.replace(/^C\d+_/, "");
-function expectedColumns(dataTypesAttr) {
-  const names = String(dataTypesAttr || "").split("\n").map((l) => /^\$(.+)=[A-Z_]+$/.exec(l.trim())).filter((m) => !!m).map((m) => columnKey(m[1]));
-  return names.length ? names.join(",") : null;
+var HIDDEN = /^OBJ(ID|KEY|VERSION)$/;
+function hiddenNote(hidden) {
+  if (!hidden.length) return "";
+  const [first] = hidden;
+  return `IFS leaves out columns named ${hidden.join(", ")}. To get them, select them under another name, e.g. ${first.toLowerCase()} AS ${first.toLowerCase().replace("obj", "object_")}.`;
 }
-function answeredColumns(r) {
-  const first = rows(r)[0];
-  if (!first) return null;
-  return Object.keys(first).filter((k) => !k.includes("@")).map((k) => columnKey(bareColumn(k))).join(",");
+function derivedColumns(dataTypesAttr) {
+  return String(dataTypesAttr || "").split("\n").map((l) => /^\$(.+)=[A-Z_]+$/.exec(l.trim())).filter((m) => !!m).map((m) => columnKey(m[1]));
+}
+var keysOf = (row) => Object.keys(row || {}).filter((k) => !k.includes("@"));
+var MARKER = /^TRN_[0-9A-F]{8}$/;
+var newMarker = () => "TRN_" + crypto2.randomBytes(4).toString("hex").toUpperCase();
+var markerKey = (row, mark) => keysOf(row).find((k) => columnKey(bareColumn(k)) === mark);
+function wrap(sql2, mark, top) {
+  return `SELECT q.* FROM (SELECT 1 AS one FROM dual) m LEFT JOIN (SELECT i.*, ROWNUM AS ${mark} FROM (${sql2}) i WHERE ROWNUM <= ${top}) q ON 1 = 1 ORDER BY q.${mark}`;
+}
+var lanes = /* @__PURE__ */ new Map();
+function laneFor(key) {
+  let lane = lanes.get(key);
+  if (!lane) lanes.set(key, lane = { tail: Promise.resolve(), lastSave: 0 });
+  return lane;
+}
+function inTurn(lane, task) {
+  const turn = lane.tail.then(task);
+  lane.tail = turn.catch(() => null);
+  return turn;
 }
 function helperTitle(s) {
   const user = String(s.user || "").split("@")[0].replace(/[^A-Za-z0-9._-]/g, "").toUpperCase().slice(0, 20);
@@ -37428,11 +37471,9 @@ async function createQuickReport(s, fields) {
   }).catch(() => null);
   return String(id);
 }
-async function helperId(s, fresh) {
+async function helperId(s, lane, title, fresh) {
   const st = stateOf(s);
-  if (st.helperId && !fresh) return st.helperId;
-  await s.accessToken();
-  const title = helperTitle(s);
+  if (st.helperId && st.helperFor === title && !fresh) return st.helperId;
   const found = await call(s, {
     method: "GET",
     path: `${QRH}QuickReportSet?$select=QuickReportId,Description,QrType&${filterParam(`startswith(tolower(Description),${lit(title.toLowerCase())})`)}&$top=20`
@@ -37450,73 +37491,145 @@ async function helperId(s, fresh) {
       Comments: `Private helper of ${PRODUCT.display}: runs read-only queries for this user. Its SQL is replaced on every run.`,
       SqlExpression: "SELECT 1 AS ok FROM dual"
     });
-    st.lastSave = Date.now();
+    lane.lastSave = Date.now();
   }
   st.helperId = id;
+  st.helperFor = title;
   return id;
 }
-async function saveSql(s, id, sql2) {
-  const st = stateOf(s);
-  const gap = Date.now() - (st.lastSave || 0);
-  const spacing = st.spacingMs ?? SAVE_SPACING_MS;
-  if (gap < spacing) await sleep2(spacing - gap);
-  const r = await call(s, { method: "PATCH", path: `${QRH}QuickReportSet(QuickReportId=${encodeURIComponent(id)})`, body: { SqlExpression: sql2 } });
-  st.lastSave = Date.now();
-  return r;
+var HelperGone = class extends Error {
+};
+var StatementRefused = class extends Error {
+};
+var isGone = (r) => r.status === 404 || r.status === 410;
+var isLocked = (r) => !r.ok && /FND_LOCKED|currently locked/i.test(r.text);
+var isOutdated = (r) => isGone(r) || r.status === 400 && /Cannot find EntitySet/i.test(r.text);
+var expectsOthers = (r) => r.status === 400 && /has no function with parameters/i.test(r.text);
+function failure2(what, r) {
+  const aboutStatement = !!r.body?.error && ![401, 403, 404, 410].includes(r.status) && !/MI_MODIFIED_ERROR/.test(r.text);
+  return new (aboutStatement ? StatementRefused : Error)(what + explain(r));
+}
+var reportPath = (id) => `${QRH}QuickReportSet(QuickReportId=${encodeURIComponent(id)})`;
+async function saveSql({ s, lane, id }, sql2) {
+  const spacing = spacingOf(s);
+  let r;
+  for (let n = 1; ; n++) {
+    const gap = Date.now() - lane.lastSave;
+    if (gap < spacing) await sleep2(spacing - gap);
+    r = await call(s, { method: "PATCH", path: reportPath(id), body: { SqlExpression: sql2 } });
+    lane.lastSave = Date.now();
+    if (!isLocked(r) || n >= LOCK_TRIES) break;
+  }
+  if (isLocked(r)) throw new Error("The SQL helper Quick Report stayed in use by another app or window of yours. Ask again in a moment. " + explain(r));
+  if (isGone(r)) throw new HelperGone("IFS refused the query: " + explain(r));
+  if (!r.ok) throw failure2("IFS refused the query: ", r);
+  let dta = r.body?.DataTypesAttr;
+  if (dta === void 0) {
+    const d = await call(s, { method: "GET", path: `${reportPath(id)}?$select=DataTypesAttr` });
+    if (d.ok) dta = d.body?.DataTypesAttr;
+  }
+  return derivedColumns(dta);
+}
+async function stillHolds({ s, id }, sql2) {
+  const text = (v) => String(v ?? "").replace(/\r\n?/g, "\n").trim();
+  const r = await call(s, { method: "GET", path: `${reportPath(id)}?$select=SqlExpression` });
+  return r.ok && text(r.body?.SqlExpression) === text(sql2);
+}
+async function readPages(h, q, accept) {
+  let data = [];
+  let ms = 0;
+  let path7 = `QuickReports.svc/QuickReport_${encodeURIComponent(h.id)}()?$top=${q.top}`;
+  for (let first = true; ; first = false) {
+    let r = await call(h.s, { method: "GET", path: path7 });
+    for (let n = 1; expectsOthers(r) && n < SERVER_TRIES; n++) {
+      await sleep2(Math.min(SERVER_WAIT_MS, spacingOf(h.s)));
+      r = await call(h.s, { method: "GET", path: path7 });
+    }
+    if (expectsOthers(r)) throw new Error("IFS still expects the parameters of an earlier query. Please ask again in a moment. " + explain(r));
+    if (isOutdated(r)) return { late: r };
+    if (!r.ok) throw failure2(first ? "The query failed: " : "Reading the next page failed: ", r);
+    const page2 = rows(r);
+    const ours = first || page2.length ? accept(page2) : await stillHolds(h, q.sql);
+    if (!ours) return { late: null };
+    data = data.concat(page2);
+    ms += r.ms;
+    const next = r.body?.["@odata.nextLink"];
+    if (typeof next !== "string" || data.length >= q.top) break;
+    const rel = next.replace(/^https?:\/\/[^/]+/, "").replace(/^\/main\/ifsapplications\/projection\/v1\//, "");
+    if (!rel.startsWith("QuickReports.svc/")) break;
+    path7 = rel;
+  }
+  return { data, ms };
+}
+function gaveUp(last) {
+  if (!last) return new Error("IFS kept answering with another query's result, so it was not used. Please ask again.");
+  return new Error("The query failed: " + explain(last));
+}
+async function runMarked(h, build, top) {
+  let last = null;
+  for (let n = 0; n < ANSWER_TRIES; n++) {
+    const mark = newMarker();
+    const sql2 = build(mark);
+    const names = await saveSql(h, sql2);
+    const got = await readPages(h, { sql: sql2, top }, (page2) => {
+      const k = markerKey(page2[0], mark);
+      return !!k && page2.every((row) => k in row);
+    });
+    if ("late" in got) {
+      last = got.late;
+      continue;
+    }
+    const own2 = markerKey(got.data[0], mark);
+    const data = got.data.filter((row) => row[own2] != null).sort((a, b) => Number(a[own2]) - Number(b[own2])).map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => k !== own2 && !k.startsWith(own2 + "@"))));
+    return { names: names.filter((x) => x !== mark), keys: keysOf(got.data[0]).filter((k) => k !== own2), data, ms: got.ms };
+  }
+  throw gaveUp(last);
+}
+async function runPlain(h, q) {
+  await saveSql(h, q.sql);
+  await runMarked(h, (mark) => `SELECT 1 AS ${mark} FROM dual`, 2);
+  let last = null;
+  for (let n = 0; n < ANSWER_TRIES; n++) {
+    const names = await saveSql(h, q.sql);
+    const want = names.filter((x) => !HIDDEN.test(x)).join(",");
+    const got = await readPages(h, q, (page2) => {
+      if (!page2.length) return true;
+      const cols = keysOf(page2[0]).map((k) => columnKey(bareColumn(k))).filter((x) => !HIDDEN.test(x));
+      return want ? cols.join(",") === want : !cols.some((x) => MARKER.test(x));
+    });
+    if ("late" in got) last = got.late;
+    else if (await stillHolds(h, q.sql)) return { names, keys: keysOf(got.data[0]), ...got };
+    else last = null;
+  }
+  throw gaveUp(last);
 }
 async function runQuery(s, sqlIn, opts) {
   if (!s.env.sqlHelper) throw new Error(`Read-only SQL is turned off for ${s.env.name} ("sqlHelper": false in config.json).`);
-  const sql2 = stripComments(sqlIn);
-  if (!isReadOnlyQuery(sql2)) throw new Error("Only one SELECT or WITH statement can run here (read-only).");
-  const args = Object.entries(opts.params || {}).filter(([k]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k)).map(([k, v]) => `${k}=${keyLit(v)}`).join(",");
-  const top = opts.maxRows + 1;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const id = await helperId(s, attempt > 0);
-    let saved = await saveSql(s, id, sql2);
-    if (!saved.ok) {
-      if (attempt === 0 && (saved.status === 404 || saved.status === 410)) continue;
-      throw new Error("IFS refused the query: " + explain(saved));
+  const asked = stripComments(sqlIn);
+  if (!isReadOnlyQuery(asked)) throw new Error("Only one SELECT or WITH statement can run here (read-only).");
+  const sql2 = fillParams(asked, opts.params);
+  const q = { sql: sql2, top: opts.maxRows + 1 };
+  await s.accessToken();
+  const title = helperTitle(s);
+  const lane = laneFor(s.env.origin + "|" + title);
+  return inTurn(lane, async () => {
+    for (let attempt = 0; ; attempt++) {
+      const h = { s, lane, id: await helperId(s, lane, title, attempt > 0) };
+      try {
+        const { names, keys, data, ms } = await runMarked(h, (mark) => wrap(sql2, mark, q.top), q.top).catch((e) => {
+          if (e instanceof StatementRefused) return runPlain(h, q);
+          throw e;
+        });
+        const columns = keys.map(bareColumn);
+        const shown = new Set(columns.map(columnKey));
+        const hidden = names.filter((x) => HIDDEN.test(x) && !shown.has(x));
+        return { keys, columns, data: data.slice(0, opts.maxRows), more: data.length > opts.maxRows, ms, hidden };
+      } catch (e) {
+        if (attempt === 0 && e instanceof HelperGone) continue;
+        throw e;
+      }
     }
-    let dta = saved.body?.DataTypesAttr;
-    if (dta === void 0) {
-      const d = await call(s, { method: "GET", path: `${QRH}QuickReportSet(QuickReportId=${encodeURIComponent(id)})?$select=DataTypesAttr` });
-      if (d.ok) dta = d.body?.DataTypesAttr;
-    }
-    const want = expectedColumns(dta);
-    const read2 = () => call(s, { method: "GET", path: `QuickReports.svc/QuickReport_${encodeURIComponent(id)}(${args})?$top=${top}` });
-    let r = await read2();
-    if (!r.ok) {
-      if (attempt === 0 && (r.status === 404 || r.status === 410)) continue;
-      throw new Error("The query failed: " + explain(r));
-    }
-    let saves = 1;
-    while (want && answeredColumns(r) && answeredColumns(r) !== want && saves < 3) {
-      saved = await saveSql(s, id, sql2);
-      saves++;
-      if (!saved.ok) throw new Error("IFS refused the query: " + explain(saved));
-      r = await read2();
-      if (!r.ok) throw new Error("The query failed: " + explain(r));
-    }
-    const got = answeredColumns(r);
-    if (want && got && got !== want) {
-      throw new Error("IFS answered with the previous query's result even after re-saving (its Quick Report cache lagged). Please ask again.");
-    }
-    let data = rows(r);
-    let ms = r.ms;
-    let next = r.body?.["@odata.nextLink"];
-    while (typeof next === "string" && data.length < top) {
-      const rel = next.replace(/^https?:\/\/[^/]+/, "").replace(/^\/main\/ifsapplications\/projection\/v1\//, "");
-      if (!rel.startsWith("QuickReports.svc/")) break;
-      const more = await call(s, { method: "GET", path: rel });
-      if (!more.ok) throw new Error("Reading the next page failed: " + explain(more));
-      data = data.concat(rows(more));
-      ms += more.ms;
-      next = more.body?.["@odata.nextLink"];
-    }
-    const keys = data[0] ? Object.keys(data[0]).filter((k) => !k.includes("@")) : [];
-    return { keys, columns: keys.map(bareColumn), data: data.slice(0, opts.maxRows), more: data.length > opts.maxRows, ms };
-  }
-  throw new Error("The SQL helper Quick Report could not be found or created.");
+  });
 }
 async function probeSql(s, sql2) {
   try {
@@ -38049,7 +38162,7 @@ var write = tool({
 var sql = tool({
   name: "ifs_sql",
   title: "Run a read-only SQL query in IFS",
-  description: "Run one SELECT or WITH statement in IFS with the signed-in user's own privileges (through a private helper Quick Report). Rows come back tab-separated. Look up view and column names with ifs_describe first - never guess them. Use IFS views (CUSTOMER_ORDER), not _TAB tables, so row-level security applies.",
+  description: "Run one SELECT or WITH statement in IFS with the signed-in user's own privileges (through a private helper Quick Report). Rows come back tab-separated. Look up view and column names with ifs_describe first - never guess them. Use IFS views (CUSTOMER_ORDER), not _TAB tables, so row-level security applies. IFS leaves out columns named OBJID, OBJKEY or OBJVERSION: select them under another name (objkey AS object_key). Queries run one at a time, so combine them where you can instead of sending many at once.",
   input: {
     env: envArg,
     sql: external_exports.string().describe("One SELECT or WITH statement; comments are removed and a trailing ; is fine"),
@@ -38061,10 +38174,11 @@ var sql = tool({
   async run({ conns }, a) {
     const s = conns.session(a.env);
     const res = await runQuery(s, a.sql, { maxRows: a.max_rows ?? 50, params: a.params });
-    if (!res.data.length) return `${where(s)} 0 rows (${res.ms} ms).`;
+    const note = hiddenNote(res.hidden);
+    if (!res.data.length) return [`${where(s)} 0 rows (${res.ms} ms).`, note].filter(Boolean).join("\n");
     const head = `${where(s)} ${res.data.length} rows${res.more ? " shown; more exist - raise max_rows or narrow the query" : ""} (${res.ms} ms):`;
     const renamed = res.data.map((r) => Object.fromEntries(res.keys.map((k, i) => [res.columns[i], r[k]])));
-    return capText([head, ...tsv(renamed, res.columns)].join("\n"));
+    return capText([head, ...note ? [note] : [], ...res.columns.length ? tsv(renamed, res.columns) : []].join("\n"));
   }
 });
 async function allPages(ctx, env, path7, maxRows) {
@@ -38099,7 +38213,7 @@ var exportCsv = tool({
   description: "Write rows to a CSV file on this PC instead of into the chat - for large results or data the user wants in Excel. Give either sql (a read-only query, like ifs_sql) or path (a projection entity set, paged automatically). Only the row count, columns and file path come back. Ask the user where to save the file. UTF-8 with BOM; values that Excel would run as formulas are neutralised.",
   input: {
     env: envArg,
-    sql: external_exports.string().optional().describe("A SELECT or WITH statement"),
+    sql: external_exports.string().optional().describe("A SELECT or WITH statement, with the same rules as ifs_sql (OBJID, OBJKEY and OBJVERSION need another name: objkey AS object_key)"),
     path: external_exports.string().optional().describe("A projection path such as CustomerOrderHandling.svc/CustomerOrderSet?$filter=...&$select=..."),
     csv_file: external_exports.string().describe("Full path of the .csv file, e.g. C:\\Users\\you\\Documents\\orders.csv (folder must exist)"),
     overwrite: external_exports.boolean().optional().describe("Replace the file if it exists"),
@@ -38115,11 +38229,13 @@ var exportCsv = tool({
     let keys;
     let data;
     let more;
+    let note = "";
     let s;
     if (a.sql) {
       s = ctx.conns.session(a.env);
       const res = await runQuery(s, a.sql, { maxRows: max, params: a.params });
       ({ columns, keys, data, more } = res);
+      note = hiddenNote(res.hidden);
     } else {
       const got = await allPages(ctx, a.env, a.path, max);
       s = got.s;
@@ -38129,11 +38245,13 @@ var exportCsv = tool({
       columns = keys;
     }
     if (!data.length) return `${where(s)} 0 rows - no file was written.`;
+    if (!columns.length) return [`${where(s)} ${data.length} rows without any column - no file was written.`, note].filter(Boolean).join("\n");
     writeCsv(target, toCsv(columns, data, keys), !!a.overwrite);
     return [
       `${where(s)} Saved ${data.length} rows x ${columns.length} columns to ${target}.`,
       more ? `More rows exist beyond max_rows (${max}); raise it or narrow the selection.` : "",
       "Columns: " + columns.join(", "),
+      note,
       "The rows were written to the file only."
     ].filter(Boolean).join("\n");
   }
@@ -39113,7 +39231,7 @@ var quickReport = tool({
 var quickReportTools = [quickReport];
 
 // src/server.ts
-var VERSION = "0.2.0";
+var VERSION = "0.2.1";
 function allTools() {
   const list = [
     environments,

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 - 2026-12-25
+
+- Read-only SQL (`ifs_sql`, `ifs_export_csv` and the tools that look things up with SQL) returns only rows that are proven to belong to the query that was asked. All queries of a user share one helper Quick Report, and an answer used to be accepted when its column names matched, so an overlapping or late answer with the same names could be returned. Every run now adds a marker column with a random name, accepts only rows that carry it, on every page, and removes it again. An empty result is proven the same way.
+- Queries on the same helper report wait for each other instead of failing with ORA-20113 "currently locked". When another app has the report locked, the save is tried again.
+- Queries with `&NAME` parameters and queries with an `&` in a text (`'Smith & Sons'`) work. IFS makes a parameter of every `&`, and its servers learn changed parameters one by one within about ten seconds, so these queries, and others right after them, failed with "has no function with parameters". The values are now written into the query before IFS gets it. A value that is missing, or that no `&NAME` uses, is named at once.
+- Queries that select OBJID, OBJKEY or OBJVERSION work. IFS leaves these columns out of the result; the answer names them and says how to get them (`objkey AS object_key`).
+
 ## 0.2.0 - 2026-12-17
 
 - Works with any MCP client, not only Claude: a Codex plugin (`.codex-plugin`, marketplace `ifs-tools`) runs the same `dist/server.js`, plus setup for VS Code, Cursor and other clients.

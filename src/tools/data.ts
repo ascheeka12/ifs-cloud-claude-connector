@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { tool, envArg, applyArg, READS, REMOVES, where, type Context } from "./common.js";
 import { call, explain, rows, checkPath, type IfsResponse } from "../ifs/client.js";
-import { runQuery } from "../ifs/sql.js";
+import { runQuery, hiddenNote } from "../ifs/sql.js";
 import { capText, stripOData, tsv, cell } from "../core/format.js";
 import { csvTarget, toCsv, writeCsv } from "../core/csv.js";
 import { ChangePlan, StopPlan } from "../core/plan.js";
@@ -100,7 +100,8 @@ export const sql = tool({
   title: "Run a read-only SQL query in IFS",
   description:
     "Run one SELECT or WITH statement in IFS with the signed-in user's own privileges (through a private helper Quick Report). Rows come back tab-separated. " +
-    "Look up view and column names with ifs_describe first - never guess them. Use IFS views (CUSTOMER_ORDER), not _TAB tables, so row-level security applies.",
+    "Look up view and column names with ifs_describe first - never guess them. Use IFS views (CUSTOMER_ORDER), not _TAB tables, so row-level security applies. " +
+    "IFS leaves out columns named OBJID, OBJKEY or OBJVERSION: select them under another name (objkey AS object_key). Queries run one at a time, so combine them where you can instead of sending many at once.",
   input: {
     env: envArg,
     sql: z.string().describe("One SELECT or WITH statement; comments are removed and a trailing ; is fine"),
@@ -112,10 +113,11 @@ export const sql = tool({
   async run({ conns }, a) {
     const s = conns.session(a.env);
     const res = await runQuery(s, a.sql, { maxRows: a.max_rows ?? 50, params: a.params });
-    if (!res.data.length) return `${where(s)} 0 rows (${res.ms} ms).`;
+    const note = hiddenNote(res.hidden);
+    if (!res.data.length) return [`${where(s)} 0 rows (${res.ms} ms).`, note].filter(Boolean).join("\n");
     const head = `${where(s)} ${res.data.length} rows${res.more ? " shown; more exist - raise max_rows or narrow the query" : ""} (${res.ms} ms):`;
     const renamed = res.data.map((r) => Object.fromEntries(res.keys.map((k, i) => [res.columns[i], r[k]])));
-    return capText([head, ...tsv(renamed, res.columns)].join("\n"));
+    return capText([head, ...(note ? [note] : []), ...(res.columns.length ? tsv(renamed, res.columns) : [])].join("\n"));
   },
 });
 
@@ -156,7 +158,7 @@ export const exportCsv = tool({
     "Only the row count, columns and file path come back. Ask the user where to save the file. UTF-8 with BOM; values that Excel would run as formulas are neutralised.",
   input: {
     env: envArg,
-    sql: z.string().optional().describe("A SELECT or WITH statement"),
+    sql: z.string().optional().describe("A SELECT or WITH statement, with the same rules as ifs_sql (OBJID, OBJKEY and OBJVERSION need another name: objkey AS object_key)"),
     path: z.string().optional().describe("A projection path such as CustomerOrderHandling.svc/CustomerOrderSet?$filter=...&$select=..."),
     csv_file: z.string().describe("Full path of the .csv file, e.g. C:\\Users\\you\\Documents\\orders.csv (folder must exist)"),
     overwrite: z.boolean().optional().describe("Replace the file if it exists"),
@@ -172,11 +174,13 @@ export const exportCsv = tool({
     let keys: string[];
     let data: Record<string, unknown>[];
     let more: boolean;
+    let note = "";
     let s;
     if (a.sql) {
       s = ctx.conns.session(a.env);
       const res = await runQuery(s, a.sql, { maxRows: max, params: a.params });
       ({ columns, keys, data, more } = res);
+      note = hiddenNote(res.hidden);
     } else {
       const got = await allPages(ctx, a.env, a.path!, max);
       s = got.s;
@@ -186,11 +190,13 @@ export const exportCsv = tool({
       columns = keys;
     }
     if (!data.length) return `${where(s)} 0 rows - no file was written.`;
+    if (!columns.length) return [`${where(s)} ${data.length} rows without any column - no file was written.`, note].filter(Boolean).join("\n");
     writeCsv(target, toCsv(columns, data, keys), !!a.overwrite);
     return [
       `${where(s)} Saved ${data.length} rows x ${columns.length} columns to ${target}.`,
       more ? `More rows exist beyond max_rows (${max}); raise it or narrow the selection.` : "",
       "Columns: " + columns.join(", "),
+      note,
       "The rows were written to the file only.",
     ]
       .filter(Boolean)

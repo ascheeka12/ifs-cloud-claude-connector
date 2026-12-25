@@ -1,6 +1,6 @@
 {
   "name": "ifs-cloud",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Work in IFS Cloud as yourself: read data, find screens, look up the data dictionary, run read-only SQL, export to CSV, and make confirmed configuration changes. The same server as the Claude plugin.",
   "author": { "name": "Ashok Kumar Saini", "url": "https://github.com/ascheeka12" },
   "homepage": "https://github.com/ascheeka12/ifs-cloud-claude-connector",

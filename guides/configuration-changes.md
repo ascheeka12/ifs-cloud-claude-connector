@@ -20,6 +20,7 @@ Production and read-only environments never change. Every applied call is record
 | Custom field (create + approve) | Defined, not yet visible | Needs Publish before the column exists |
 | Publish custom fields | Regenerates the entity's `_CFT` table, `_CFV` view and package | Publishes **everyone's** approved changes on that entity |
 | Custom event | Fires on insert/update/delete of the table | An enabled action runs inside users' transactions - an error blocks their save |
+| Id of a custom event | IFS names the event's database triggers after it | 26 characters at most, and not used on any other LU: two events with one id stop each other |
 | Event action SQL | Runs as Execute Online SQL | Start disabled; enable after review |
 | Quick Report | Created for you; projection granted to FND_QUICK_REPORTS | Publish shares it with every permission set that can read its views |
 

@@ -28669,8 +28669,8 @@ function classifyIfsCloudHost(input2) {
 // src/core/config.ts
 var NAME = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
 function configFile(env = process.env) {
-  const named = env.IFS_CONNECTOR_CONFIG;
-  return named && !isUnfilled(named) ? path2.resolve(named) : path2.join(homeDir(), "config.json");
+  const named2 = env.IFS_CONNECTOR_CONFIG;
+  return named2 && !isUnfilled(named2) ? path2.resolve(named2) : path2.join(homeDir(), "config.json");
 }
 function readFileEntries(file2) {
   if (!fs2.existsSync(file2)) return {};
@@ -38648,6 +38648,10 @@ var eventKey = (lu, id) => `${EV}FndEvents(EventLuName=${keyLit(lu)},EventId=${k
 var actionKey = (lu, id, n) => `${ACT}FndEventActions(EventLuName=${keyLit(lu)},EventId=${keyLit(id)},ActionNumber=${keyLit(n)})`;
 var yes = (v) => v === true || v === "TRUE" || v === "True";
 var firesOn = (e) => ["NewRow", "ModifyRow", "RemoveRow"].filter((k) => yes(e[k])).map((k) => k.replace("Row", "").toLowerCase()).join("/") || "nothing";
+var TRIGGER_END = { NewRow: "_EVI", ModifyRow: "_EVU", RemoveRow: "_EVD" };
+var TRIGGER_NAME_MAX = 30;
+var NEW_ID_MAX = TRIGGER_NAME_MAX - 4;
+var triggersOf = (e) => Object.entries(TRIGGER_END).filter(([row]) => yes(e[row])).map(([, end]) => String(e.EventId).toUpperCase().replace(/[ /\\-]/g, "_") + end);
 var READ_REQ = [
   { kind: "set", projection: "CustomEventHandling", set: "FndEvents", fields: EVENT_FIELDS.split(","), nav: "DictionarySysColumnsArray", navFields: ["ColumnName", "OldValue", "NewValue", "DataType"] },
   { kind: "set", projection: "EventActionHandling", set: "FndEventActions", fields: [...ACTION_FIELDS.split(","), "SqlStatement"] }
@@ -38668,6 +38672,42 @@ async function eventColumns(s, lu, id) {
 async function actionsOf(s, lu, id, withSql = false) {
   const r = await getOk(s, `${ACT}FndEventActions?$select=${ACTION_FIELDS}${withSql ? ",SqlStatement" : ""}&${filterParam(`EventLuName eq ${lit(lu)} and EventId eq ${lit(id)}`)}&$top=500`);
   return rows(r).sort((a, b) => Number(a.ActionNumber) - Number(b.ActionNumber));
+}
+var named = (triggers) => (triggers.length > 1 ? "triggers " : "trigger ") + triggers.join(", ");
+var withId = (id) => `${EV}FndEvents?$select=${EVENT_FIELDS}&${filterParam(`EventId eq ${lit(id)}`)}&$top=50`;
+function triggerNotes(same, lu) {
+  const own2 = same.find((e) => e.EventLuName === lu);
+  if (!own2) return [];
+  const names = triggersOf(own2);
+  const notes = [];
+  if (names.some((t) => t.length > TRIGGER_NAME_MAX)) {
+    notes.push(`Careful: IFS cannot switch this event on. Its id has ${String(own2.EventId).length} characters, and with more than ${NEW_ID_MAX} the names of its triggers are too long. Create it again with a shorter id.`);
+  }
+  for (const other of same) {
+    const both = other === own2 ? [] : triggersOf(other).filter((t) => names.includes(t));
+    if (both.length) notes.push(`Careful: ${other.EventLuName}.${other.EventId} has the same id and so the same ${named(both)}. IFS keeps only one of that name, so this change can stop the other event.`);
+  }
+  return notes;
+}
+async function checkTriggers(s, lu, id) {
+  const again = "Switch the action off and on again with ifs_event_action_update: IFS then";
+  try {
+    const e = rows(await getOk(s, withId(id))).find((x) => x.EventLuName === lu);
+    if (!e) throw new Error("the event was not found");
+    if (!yes(e.EventEnable)) return [`WARNING: the action is enabled, but the event itself is off, so the action does not run. ${again} switches the event on too.`];
+    const names = triggersOf(e);
+    if (!names.length) return [];
+    const r = await runQuery(s, `SELECT object_name, status FROM all_objects WHERE object_type = 'TRIGGER' AND object_name IN (${names.map(lit).join(", ")})`, { maxRows: 50 });
+    const status = new Map(r.data.map((row) => [String(row[r.keys[0]]), row[r.keys[1]]]));
+    const missing = names.filter((t) => !status.has(t));
+    const invalid = names.filter((t) => status.has(t) && status.get(t) !== "VALID");
+    const out = [];
+    if (invalid.length) out.push(`WARNING: the database does not accept ${named(invalid)}. Saving records of ${e.EventTableName} can fail for everybody now: switch the action off at once (ifs_event_action_update with enabled: false).`);
+    if (missing.length) out.push(`WARNING: ${named(missing)} not found in the database, so the action may never run. ${again} writes the event's triggers again.`);
+    return out.length ? out : [`Checked: the database has ${named(names)}. Try the action with a test record: IFS checks its SQL only when it runs.`];
+  } catch (e) {
+    return [`Whether the database has the triggers of the event could not be checked: ${e.message}`];
+  }
 }
 var events = tool({
   name: "ifs_events",
@@ -38729,7 +38769,7 @@ var eventCreate = tool({
   input: {
     env: envArg,
     lu: external_exports.string().describe("LU the event belongs to, e.g. CustomerOrder"),
-    event_id: external_exports.string().describe("Event id: capitals, digits and _ (32 at most), e.g. C_ORDER_RELEASED"),
+    event_id: external_exports.string().describe(`Event id: capitals, digits and _, e.g. C_ORDER_RELEASED. A new one has ${NEW_ID_MAX} characters at most and is not used on any other LU`),
     table: external_exports.string().optional().describe("Table it fires on, e.g. CUSTOMER_ORDER_TAB (new events only)"),
     fire_on: external_exports.array(external_exports.enum(["new", "modify", "remove"])).optional().describe("When it fires (new events only)"),
     description: external_exports.string().optional(),
@@ -38747,15 +38787,19 @@ var eventCreate = tool({
     const lu = a.lu.trim();
     const id = a.event_id.trim().toUpperCase();
     if (!LU_NAME.test(lu)) return "lu must be an LU name such as CustomerOrder.";
-    if (!/^[A-Z][A-Z0-9_]{0,31}$/.test(id)) return "event_id must be capitals, digits and _ (32 at most).";
+    if (!/^[A-Z][A-Z0-9_]{0,31}$/.test(id)) return `event_id must be capitals, digits and _ (${NEW_ID_MAX} at most for a new event, 32 for an existing one).`;
     const newCols = (a.new_columns || []).map((c) => c.toUpperCase());
     const oldCols = (a.old_columns || []).map((c) => c.toUpperCase());
     if ([...newCols, ...oldCols].some((c) => !DB_NAME.test(c))) return "Column names must be plain database column names.";
-    const existing = await call(s, { method: "GET", path: `${eventKey(lu, id)}?$select=${EVENT_FIELDS}` });
-    if (!existing.ok && existing.status !== 404) return `${where(s)} Could not check whether the event exists: ${explain(existing)}`;
-    const exists = existing.ok;
-    const cur = existing.body || {};
+    const found = await call(s, { method: "GET", path: withId(id) });
+    if (!found.ok) return `${where(s)} Could not check whether the event exists: ${explain(found)}`;
+    const same = rows(found);
+    const own2 = same.find((e) => e.EventLuName === lu);
+    const exists = !!own2;
+    const cur = own2 || {};
     if (!exists) {
+      if (id.length > NEW_ID_MAX) return `event_id ${id} has ${id.length} characters; a new event can have ${NEW_ID_MAX} at most. IFS adds 4 for the names of its database triggers, which can have ${TRIGGER_NAME_MAX}. Choose a shorter one.`;
+      if (same.length) return `${where(s)} The id ${id} is already used on ${same.map((e) => e.EventLuName).join(", ")}. IFS names the triggers of an event after its id alone, so two events with one id get in each other's way. Nothing changed: choose another id, or give that LU to add to its event.`;
       if (!a.table || !DB_NAME.test(a.table)) return "table is required for a new event (e.g. CUSTOMER_ORDER_TAB).";
       if (!a.fire_on?.length) return "fire_on is required for a new event: any of new, modify, remove.";
     } else if (a.table && String(cur.EventTableName || "").toUpperCase() !== a.table.toUpperCase()) {
@@ -38766,6 +38810,7 @@ var eventCreate = tool({
     if (refused) return refused;
     const plan = new ChangePlan(s, "ifs_event_create", a.apply);
     plan.note(exists ? `Event ${lu}.${id} exists (${firesOn(cur)} of ${cur.EventTableName}); it is kept and only the items below are added.` : `Event ${lu}.${id} does not exist yet.`);
+    triggerNotes(same, lu).forEach((t) => plan.note(t));
     try {
       if (!exists) {
         const n = plan.nextNumber;
@@ -38841,8 +38886,9 @@ var eventCreate = tool({
       throw e;
     }
     if (!plan.applying) return plan.report("");
+    const triggers = a.action_sql && a.enable_action ? await checkTriggers(s, lu, id) : [];
     const after = await events.run(ctx, { env: a.env, lu, event: id });
-    return plan.report(`Created/updated ${lu}.${id}`, ["", after]);
+    return plan.report(`Created/updated ${lu}.${id}`, [...triggers, "", after]);
   }
 });
 var eventActionUpdate = tool({
@@ -38885,13 +38931,17 @@ var eventActionUpdate = tool({
     if (body.SqlStatement !== void 0) sqlDiff(plan, String(cur.SqlStatement || ""), String(body.SqlStatement));
     if (body.ActionEnable !== void 0) plan.note(`enabled: ${yes(cur.ActionEnable) ? "yes" : "no"} -> ${body.ActionEnable ? "yes" : "no"}`);
     if (body.Description !== void 0) plan.note(`description: ${cur.Description || ""} -> ${body.Description}`);
+    if (a.enabled !== void 0) {
+      const same = await call(s, { method: "GET", path: withId(id) });
+      triggerNotes(rows(same), lu).forEach((t) => plan.note(t));
+    }
     try {
       await plan.step("update the action", { method: "PATCH", path: actionKey(lu, id, n), body, headers: curR.etag ? { "If-Match": curR.etag } : void 0 });
     } catch (e) {
       if (e instanceof StopPlan) return plan.stoppedReport(`Changing action ${n}`, "ifs_events shows the action now.");
       throw e;
     }
-    return plan.report(`Changed action ${n} of ${lu}.${id}`);
+    return plan.report(`Changed action ${n} of ${lu}.${id}`, plan.applying && a.enabled ? await checkTriggers(s, lu, id) : []);
   }
 });
 function sqlDiff(plan, before, after) {
@@ -39095,11 +39145,12 @@ function reportParameters(sql2) {
   const re = /&(\[M\])?([A-Za-z_][A-Za-z0-9_]*)/g;
   let m;
   while (m = re.exec(sql2)) {
-    const name = m[2].toUpperCase();
-    if (sql2[m.index + m[0].length] === "." && ["AO", "APPOWNER", "IAL"].includes(name)) continue;
-    found.set(name, (found.get(name) ?? false) || !!m[1]);
+    const key = m[2].toUpperCase();
+    if (sql2[m.index + m[0].length] === "." && ["AO", "APPOWNER", "IAL"].includes(key)) continue;
+    const known = found.get(key);
+    found.set(key, { name: known?.name ?? m[2], mandatory: !!known?.mandatory || !!m[1] });
   }
-  return [...found].map(([name, mandatory]) => ({ name, mandatory }));
+  return [...found.values()];
 }
 async function categoryId(s, cat) {
   const all = rows(await getOk(s, `${QRH2}ReportCategorySet?$select=CategoryId,Description&$top=500`));
@@ -39108,19 +39159,27 @@ async function categoryId(s, cat) {
   return String(hit.CategoryId);
 }
 var sleep3 = (ms) => new Promise((r) => setTimeout(r, ms));
-async function testRun(s, id, params) {
-  const args = Object.entries(params || {}).map(([k, v]) => `${k}=${keyLit(v)}`).join(",");
-  for (let i = 0; i < 5; i++) {
-    if (i) await sleep3(2e3);
-    const r = await call(s, { method: "GET", path: `QuickReports.svc/QuickReport_${encodeURIComponent(id)}(${args})?$top=3` });
-    if (r.status === 400 && /Cannot find EntitySet/i.test(explain(r))) continue;
-    if (!r.ok) return ["Test run failed: " + explain(r)];
-    const data = rows(r);
-    if (!data.length) return ["Test run: the report runs and returned no rows."];
-    const keys = Object.keys(data[0]).filter((k) => !k.includes("@"));
-    return ["Test run (first rows):", ...table(data.map((d) => Object.fromEntries(keys.map((k) => [bareColumn(k), d[k]]))), keys.map(bareColumn))];
+var registering = { waitMs: 15e3, everyMs: 1e3 };
+var notYet = (r) => !r.ok && /Cannot find EntitySet|has no function with parameters|MI_MODIFIED_ERROR/i.test(r.text);
+async function testRun(s, id, sql2, params = {}) {
+  const given = new Map(Object.entries(params).map(([k, v]) => [k.replace(/^&/, "").toUpperCase(), v]));
+  const asked = reportParameters(sql2).map((p) => ({ ...p, value: given.get(p.name.toUpperCase()) }));
+  const open2 = asked.filter((p) => p.value === void 0);
+  const path7 = (value) => `QuickReports.svc/QuickReport_${encodeURIComponent(id)}(${asked.map((p) => `${p.name}=${value(p)}`).join(",")})?$top=3`;
+  const mandatory = open2.filter((p) => p.mandatory).map((p) => p.name);
+  if (mandatory.length) return [`Test run: not done, because the report needs a value for ${mandatory.join(", ")}. To test it, run it from Quick Reports or with ifs_read: ${path7(() => "'...'")}`];
+  const title = "Test run" + (open2.length ? ` with ${open2.map((p) => p.name).join(", ")} left empty` : "");
+  const until = Date.now() + registering.waitMs;
+  let r;
+  while (notYet(r = await call(s, { method: "GET", path: path7((p) => p.value === void 0 ? "null" : keyLit(p.value)) }))) {
+    if (Date.now() >= until) return [`${title}: IFS does not know the saved version of the report everywhere yet (${explain(r)}). It is saved - run it from Quick Reports in a moment.`];
+    await sleep3(registering.everyMs);
   }
-  return ["Test run: IFS had not registered the new report yet; it is saved - run it from Quick Reports in a moment."];
+  if (!r.ok) return [`${title} failed: ${explain(r)}`];
+  const data = rows(r);
+  if (!data.length) return [`${title}: the report runs and returned no rows.`];
+  const keys = Object.keys(data[0]).filter((k) => !k.includes("@"));
+  return [`${title} (first rows):`, ...table(data.map((d) => Object.fromEntries(keys.map((k) => [bareColumn(k), d[k]]))), keys.map(bareColumn))];
 }
 var quickReport = tool({
   name: "ifs_quick_report",
@@ -39237,14 +39296,14 @@ var quickReport = tool({
       throw e;
     }
     if (!plan.applying) return plan.report("");
-    const tail = newId && (sql2 || !id) ? ["", ...await testRun(s, newId, a.test_params)] : [];
+    const tail = newId && sql2 ? ["", ...await testRun(s, newId, sql2, a.test_params)] : [];
     return plan.report(id ? `Changed Quick Report ${id}` : `Created Quick Report ${newId}`, tail);
   }
 });
 var quickReportTools = [quickReport];
 
 // src/server.ts
-var VERSION = "0.2.2";
+var VERSION = "0.2.3";
 function allTools() {
   const list = [
     environments,

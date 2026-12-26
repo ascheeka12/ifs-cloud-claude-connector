@@ -275,7 +275,8 @@ Delete: each action first, then the event (`DELETE` on each key path).
 ## 11. Custom fields (Entity Configuration)
 
 Read:
-- `EntityConfigHandling.svc/CustomLusSet` – `Lu, LuType, UsedDb, SynchronizedDb, ...`
+- `EntityConfigHandling.svc/CustomLusSet` – `Lu, LuType, LogicalUnitType, UsedDb, PublishedDb, SynchronizedDb, CountAttributes, Excluded, RowkeyInEntity, ...`.
+  Lists **every** LU, also those without a custom field (`CountAttributes` 0). Always filter by `Lu`: a filter on `Excluded` runs into a timeout.
 - `EntityConfigHandling.svc/CustomFieldAttributesSet` – `Lu, LuType, AttributeName, Prompt, Used, Published, ApplicationPackage, ...`
 - `LuType` for fields on standard entities = `CUSTOM_FIELD`.
   Key literal: `LuType=IfsApp.EntityConfigHandling.CustomObjectsType'CUSTOM_FIELD'`.
@@ -283,12 +284,18 @@ Read:
 
 Create (persistent text/number/date):
 1. `POST EntityConfigHandling.svc/CustomAttributesVirtuals` with
-   `Lu, LuType:"CUSTOM_FIELD", AttributeName, Prompt, CustomAttributeType:"PERSISTENT_FIELD", DataType (STRING|NUMBER|DATE), DefaultValueType:"NO_DEFAULT_VALUE", Insertable, Updatable, Queryable, ...`
+   `Lu, LuType:"CUSTOM_FIELD", LogicalUnitType (from CustomLusSet), AttributeName, Prompt, CustomAttributeType:"PERSISTENT_FIELD", DataType (STRING|NUMBER|DATE), DefaultValueType:"NO_DEFAULT_VALUE", Insertable, Updatable, Queryable, ...`
    plus `DataLength`+`TextFormat` (STRING), `NumberFormat` (NUMBER) or `DateFormat` (DATE) → `Objkey`
 2. `POST CustomAttributesVirtuals(Objkey='..')/IfsApp.EntityConfigHandling.CustomAttributesVirtual_CreateCustomAttributes` `{}`
 3. `POST EntityConfigHandling.svc/ApproveAttribute` `{Lu, LuType, AttributeName}`
 4. `POST EntityConfigHandling.svc/Approve` `{Lu, LuType}`
 5. (optional) `POST EntityConfigHandling.svc/Publish` `{Lu, LuType}`
+
+**`LogicalUnitType` is not marked as required, but it is.** With an LU's first field IFS creates the
+configuration (view `CUSTOM_FIELDS`) and writes the name of the `_CFT` table into it only when it knows a
+type other than `Utility`. Without it, create and approve succeed, and every Publish on that LU fails with
+"The Logical Unit ... does not have a registered Base Table and cannot be used". Creating the field again in
+another way does not help while the configuration exists; it goes away with its last field.
 
 Formats: STRING – UNFORMATTED/UPPERCASE/LOWERCASE; NUMBER – NORMAL/DECIMAL/CURRENCY/PERCENTAGE;
 DATE – DATE/DATETIME/TIME. Attribute name max 26 chars. STRING length 1–4000.
@@ -297,7 +304,10 @@ DATE – DATE/DATETIME/TIME. Attribute name max 26 chars. STRING length 1–4000
 includes everyone's approved changes** – always warn the user. Don't offer
 "Unpublish" (it takes all custom fields of the entity offline).
 
-Delete: `DisapproveAttribute` → `Publish` (if it was published) →
+Delete an unpublished field: `DELETE CustomFieldAttributesSet(Lu='..',LuType=IfsApp.EntityConfigHandling.CustomObjectsType'CUSTOM_FIELD',AttributeName='..')`;
+IFS refuses it for a published one.
+
+Delete a published field: `DisapproveAttribute` → `Publish` (if it was published) →
 `RemovePackage` (if in a package) → `DELETE CustomLusSet(..)/CustomFieldAttributesArray(..,AttributeName='..')`.
 Dropping the data column: `CleanUpData` `{Lu, LuType, CanCleanupAll:false}` – drops
 **every** unused column, so only on explicit request.

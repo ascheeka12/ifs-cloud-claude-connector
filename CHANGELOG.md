@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 - 2026-12-26
+
+- The first custom field of an LU can be published. IFS writes the name of the custom-field table into the LU's configuration when its first field is created, but only when it is told the LU's type then. The connector did not send it, so the field was created and approved, and publishing was refused with "does not have a registered Base Table". LUs that had custom fields already were not affected.
+- What IFS refuses only after a field is created is now said in the dry run: an LU that is excluded from custom fields, that has no OBJKEY, that is of type Utility (IFS keeps no table for its fields), or whose configuration was saved without its table.
+- New: `ifs_custom_field_delete` deletes a custom field that is not published, such as one that was left over by the fault above. Dry run first, with the settings of the field. Published fields and fields in a configuration package are refused.
+- `ifs_custom_fields` no longer shows a configuration for an LU that has no custom fields.
+
 ## 0.2.3 - 2026-12-26
 
 - A new custom event's id can have 26 characters. IFS adds four for the names of its database triggers, which can have 30. Before, 32 were accepted, and the event could not be switched on later. Existing events with a longer id work as before.

@@ -41,7 +41,7 @@ export class FakeIfs {
     const headers = Object.fromEntries(Object.entries((init?.headers as Record<string, string>) || {}));
     const path = decodeURIComponent(url.pathname) + (url.search ? decodeURIComponent(url.search) : "");
     const json = (status: number, body: unknown, extra: Record<string, string> = {}) =>
-      new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "content-type": "application/json", ...extra } });
+      new Response(status === 204 ? null : typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "content-type": "application/json", ...extra } });
 
     if (url.origin !== ORIGIN) throw new Error("fake IFS: unexpected host " + url.origin);
     if (path === "/main/ifsapplications/projection/v1/" && !headers.Authorization) {
@@ -84,6 +84,7 @@ export class FakeIfs {
       doc.Container[q.set] = { $Collection: true, $Type: `${ns}.${q.set}Type` };
       Object.assign(type(q.set + "Type", q.fields), q.nav ? { [q.nav]: { $Kind: "NavigationProperty", $Type: `${ns}.${q.nav}Type` } } : {});
       if (q.nav) type(q.nav + "Type", q.navFields);
+      if (q.bound) (doc as Record<string, unknown>)[q.bound] = [{ $Kind: "Action", $IsBound: true, $Parameter: [{ $Name: q.set, $Type: `${ns}.${q.set}Type` }] }];
     }
     return this.on("GET", /^\w+\.svc\/\$metadata/, (r) => {
       const name = r.path.split(".svc")[0];
@@ -323,5 +324,97 @@ export class FakeEvents {
       if (on && this.outcome) this.triggers.set(n, { lu, status: this.outcome });
     }
     return true;
+  }
+}
+
+type Field = Record<string, unknown> & { Lu: string; AttributeName: string; Used: boolean; Published: boolean };
+
+/**
+ * Entity Configuration as a live IFS keeps it: the first field of an LU creates the
+ * configuration, and only when IFS is told a type of the LU other than Utility does it
+ * write the name of the custom-field table there. Publishing needs that name. The last
+ * field takes the configuration with it.
+ */
+export class FakeFields {
+  units: Record<string, { LogicalUnitType: string; Excluded?: string; RowkeyInEntity?: string }> = {
+    SalesOrder: { LogicalUnitType: "EntityWithState" },
+    SalesTools: { LogicalUnitType: "Utility" },
+    SalesSecret: { LogicalUnitType: "Entity", Excluded: "TRUE" },
+    SalesTotal: { LogicalUnitType: "Entity", RowkeyInEntity: "FALSE" },
+  };
+  configs = new Map<string, { table: string | null; used: boolean; published: boolean; inSync: boolean }>();
+  fields: Field[] = [];
+  private draft?: Record<string, unknown>;
+
+  constructor(private ifs: FakeIfs) {
+    const refused = (message: string) => ({ status: 500, body: { error: { code: "DATABASE_ERROR", message: "Database error occurred.", details: [{ message }] } } });
+    const luIn = (path: string) => /Lu eq '(\w+)'/.exec(path)?.[1] ?? "";
+    const svc = (rest: string) => new RegExp("^EntityConfigHandling\\.svc/" + rest);
+    ifs.on("GET", svc("CustomLusSet\\?"), (r) => {
+      const lu = luIn(r.path);
+      const c = this.configs.get(lu);
+      const unit = this.units[lu];
+      return { body: { value: unit ? [{ Lu: lu, LuType: "CUSTOM_FIELD", Excluded: "FALSE", RowkeyInEntity: "TRUE", ...unit, UsedDb: !!c?.used, PublishedDb: !!c?.published, SynchronizedDb: !!c?.inSync, CountAttributes: this.of(lu).length }] : [] } };
+    });
+    ifs.on("GET", svc("CustomFieldAttributesSet\\?"), (r) => {
+      const name = /AttributeName eq '(\w+)'/.exec(r.path)?.[1];
+      return { body: { value: this.of(luIn(r.path)).filter((x) => !name || x.AttributeName === name) } };
+    });
+    const keyed = (path: string) => this.field(/Lu='(\w+)'/.exec(path)![1], /AttributeName='(\w+)'/.exec(path)![1]);
+    ifs.on("GET", svc("CustomFieldAttributesSet\\("), (r) => {
+      const x = keyed(r.path);
+      return x && { body: { "@odata.etag": `W/"${x.AttributeName}"`, ...x } };
+    });
+    ifs.on("DELETE", svc("CustomFieldAttributesSet\\("), (r) => {
+      const x = keyed(r.path);
+      if (!x) return undefined;
+      if (x.Published) return refused("ORA-20105: CustomFieldAttributes.REM_UNDEPLOY: The attribute is deployed into the database.");
+      this.fields = this.fields.filter((y) => y !== x);
+      if (!this.of(x.Lu).length) this.configs.delete(x.Lu);
+      return { status: 204, body: "" };
+    });
+    ifs.on("POST", svc("CustomAttributesVirtuals$"), (r) => {
+      this.draft = r.body as Record<string, unknown>;
+      return { status: 201, body: { Objkey: "DRAFT" } };
+    });
+    ifs.on("POST", svc("CustomAttributesVirtuals\\(Objkey='DRAFT'\\)/"), () => {
+      this.create(this.draft as { Lu: string; AttributeName: string });
+      return { body: {} };
+    });
+    ifs.on("POST", svc("ApproveAttribute$"), (r) => {
+      const b = r.body as { Lu: string; AttributeName: string };
+      this.field(b.Lu, b.AttributeName)!.Used = true;
+      return { body: {} };
+    });
+    ifs.on("POST", svc("Approve$"), (r) => {
+      this.configs.get((r.body as { Lu: string }).Lu)!.used = true;
+      return { body: {} };
+    });
+    ifs.on("POST", svc("Publish$"), (r) => {
+      const lu = (r.body as { Lu: string }).Lu;
+      const c = this.configs.get(lu)!;
+      if (!c.table) return refused(`ORA-20105: CustomObjSys.BASE_TABLE_NOT_FOUND: The Logical Unit "${lu}" does not have a registered Base Table and cannot be used.`);
+      Object.assign(c, { published: true, inSync: true });
+      for (const x of this.of(lu)) x.Published = x.Used;
+      return { body: {} };
+    });
+  }
+
+  of = (lu: string) => this.fields.filter((x) => x.Lu === lu);
+  field = (lu: string, name: string) => this.of(lu).find((x) => x.AttributeName === name);
+
+  create(b: Record<string, unknown> & { Lu: string; AttributeName: string }, approved = false) {
+    const named = b.LogicalUnitType && b.LogicalUnitType !== "Utility";
+    if (!this.configs.has(b.Lu)) this.configs.set(b.Lu, { table: named ? b.Lu.replace(/(?<=[a-z])(?=[A-Z])/g, "_").toUpperCase() + "_CFT" : null, used: approved, published: false, inSync: false });
+    this.configs.get(b.Lu)!.inSync = false;
+    const { LogicalUnitType: _, ...rest } = b;
+    this.fields.push({ AddedToPackage: null, ApplicationPackage: null, ...rest, LuType: "CUSTOM_FIELD", Used: approved, Published: false });
+  }
+
+  /** What the view CUSTOM_FIELDS answers for the LU in the SQL that was sent last. */
+  tableOf(): unknown[][] {
+    const sql = this.ifs.seen.filter((x) => x.method === "PATCH" && x.path.startsWith("QuickReportHandling")).map((x) => (x.body as { SqlExpression: string }).SqlExpression).at(-1) ?? "";
+    const c = this.configs.get(/lu = '(\w+)'/.exec(sql)?.[1] ?? "");
+    return c ? [[c.table]] : [];
   }
 }

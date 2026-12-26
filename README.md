@@ -207,7 +207,7 @@ Ask Claude to run `ifs_setup_help`: it prints the same values, plus a single RES
 | `ifs_write` | Create, change or delete a record (dry run first) |
 | `ifs_quick_report` | Quick Reports: list, show, create, change, publish, delete |
 | `ifs_events`, `ifs_event_create`, `ifs_event_action_update` | Custom events and Execute Online SQL actions |
-| `ifs_custom_fields`, `ifs_custom_field_create`, `ifs_custom_fields_publish` | Custom fields on entities |
+| `ifs_custom_fields`, `ifs_custom_field_create`, `ifs_custom_fields_publish`, `ifs_custom_field_delete` | Custom fields on entities |
 
 Prompt: **build_ifs_guide** walks Claude through working out an IFS process and saving it as a guide.
 

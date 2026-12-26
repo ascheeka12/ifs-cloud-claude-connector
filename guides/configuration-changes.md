@@ -19,6 +19,8 @@ Production and read-only environments never change. Every applied call is record
 |---|---|---|
 | Custom field (create + approve) | Defined, not yet visible | Needs Publish before the column exists |
 | Publish custom fields | Regenerates the entity's `_CFT` table, `_CFV` view and package | Publishes **everyone's** approved changes on that entity |
+| First custom field of an entity | IFS starts the entity's configuration with it | Not possible on LUs of type Utility: they have no custom-field table |
+| Delete a custom field | Removes the definition of an unpublished field | Published fields: disapprove, publish and delete in IFS itself, their values are lost |
 | Custom event | Fires on insert/update/delete of the table | An enabled action runs inside users' transactions - an error blocks their save |
 | Id of a custom event | IFS names the event's database triggers after it | 26 characters at most, and not used on any other LU: two events with one id stop each other |
 | Event action SQL | Runs as Execute Online SQL | Start disabled; enable after review |

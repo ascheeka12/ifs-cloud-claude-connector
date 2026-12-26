@@ -7,7 +7,7 @@ import { z } from "zod";
 import { tool, envArg, applyArg, READS, REMOVES, where, preflight } from "./common.js";
 import { SQL_REQUIREMENTS } from "./data.js";
 import { sqlDiff } from "./events.js";
-import { call, explain, filterParam, getOk, keyLit, lit, rows } from "../ifs/client.js";
+import { call, explain, filterParam, getOk, keyLit, lit, rows, type IfsResponse } from "../ifs/client.js";
 import { isHelperTitle, isReadOnlyQuery, stripComments, bareColumn } from "../ifs/sql.js";
 import { ChangePlan, StopPlan } from "../core/plan.js";
 import { capText, cell, table } from "../core/format.js";
@@ -22,17 +22,18 @@ const REQ: Requirement[] = [
   { kind: "operation", projection: "QuickReportHandling", name: "PublishAction", params: ["QuickReportId"] },
 ];
 
-/** &NAME parameters as IFS reads them; &AO. &APPOWNER. &IAL. are schema prefixes. */
+/** &NAME parameters as IFS reads them, spelled as in the SQL; &AO. &APPOWNER. &IAL. are schema prefixes. */
 export function reportParameters(sql: string): { name: string; mandatory: boolean }[] {
-  const found = new Map<string, boolean>();
+  const found = new Map<string, { name: string; mandatory: boolean }>();
   const re = /&(\[M\])?([A-Za-z_][A-Za-z0-9_]*)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(sql))) {
-    const name = m[2].toUpperCase();
-    if (sql[m.index + m[0].length] === "." && ["AO", "APPOWNER", "IAL"].includes(name)) continue;
-    found.set(name, (found.get(name) ?? false) || !!m[1]);
+    const key = m[2].toUpperCase();
+    if (sql[m.index + m[0].length] === "." && ["AO", "APPOWNER", "IAL"].includes(key)) continue;
+    const known = found.get(key);
+    found.set(key, { name: known?.name ?? m[2], mandatory: !!known?.mandatory || !!m[1] });
   }
-  return [...found].map(([name, mandatory]) => ({ name, mandatory }));
+  return [...found.values()];
 }
 
 async function categoryId(s: IfsSession, cat: string): Promise<string> {
@@ -44,20 +45,38 @@ async function categoryId(s: IfsSession, cat: string): Promise<string> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Run a just-saved report once; IFS may need a moment to register it. */
-async function testRun(s: IfsSession, id: string, params?: Record<string, string>): Promise<string[]> {
-  const args = Object.entries(params || {}).map(([k, v]) => `${k}=${keyLit(v)}`).join(",");
-  for (let i = 0; i < 5; i++) {
-    if (i) await sleep(2000);
-    const r = await call(s, { method: "GET", path: `QuickReports.svc/QuickReport_${encodeURIComponent(id)}(${args})?$top=3` });
-    if (r.status === 400 && /Cannot find EntitySet/i.test(explain(r))) continue;
-    if (!r.ok) return ["Test run failed: " + explain(r)];
-    const data = rows(r);
-    if (!data.length) return ["Test run: the report runs and returned no rows."];
-    const keys = Object.keys(data[0]).filter((k) => !k.includes("@"));
-    return ["Test run (first rows):", ...table(data.map((d) => Object.fromEntries(keys.map((k) => [bareColumn(k), d[k]]))), keys.map(bareColumn))];
+/** How long a test run waits for IFS to know a saved report, and how often it asks. */
+export const registering = { waitMs: 15_000, everyMs: 1_000 };
+/**
+ * The servers of IFS learn a new report, and changed parameters of an old one,
+ * one by one within about ten seconds. Until then they answer like this.
+ */
+const notYet = (r: IfsResponse) => !r.ok && /Cannot find EntitySet|has no function with parameters|MI_MODIFIED_ERROR/i.test(r.text);
+
+/**
+ * Run a just-saved report once. IFS wants all its parameters in the call, spelled
+ * as in the SQL; an optional one may be empty, as when a user leaves it blank.
+ */
+async function testRun(s: IfsSession, id: string, sql: string, params: Record<string, string> = {}): Promise<string[]> {
+  const given = new Map(Object.entries(params).map(([k, v]) => [k.replace(/^&/, "").toUpperCase(), v]));
+  const asked = reportParameters(sql).map((p) => ({ ...p, value: given.get(p.name.toUpperCase()) }));
+  const open = asked.filter((p) => p.value === undefined);
+  const path = (value: (p: (typeof asked)[number]) => string) => `QuickReports.svc/QuickReport_${encodeURIComponent(id)}(${asked.map((p) => `${p.name}=${value(p)}`).join(",")})?$top=3`;
+  const mandatory = open.filter((p) => p.mandatory).map((p) => p.name);
+  if (mandatory.length) return [`Test run: not done, because the report needs a value for ${mandatory.join(", ")}. To test it, run it from Quick Reports or with ifs_read: ${path(() => "'...'")}`];
+
+  const title = "Test run" + (open.length ? ` with ${open.map((p) => p.name).join(", ")} left empty` : "");
+  const until = Date.now() + registering.waitMs;
+  let r: IfsResponse;
+  while (notYet((r = await call(s, { method: "GET", path: path((p) => (p.value === undefined ? "null" : keyLit(p.value))) })))) {
+    if (Date.now() >= until) return [`${title}: IFS does not know the saved version of the report everywhere yet (${explain(r)}). It is saved - run it from Quick Reports in a moment.`];
+    await sleep(registering.everyMs);
   }
-  return ["Test run: IFS had not registered the new report yet; it is saved - run it from Quick Reports in a moment."];
+  if (!r.ok) return [`${title} failed: ${explain(r)}`];
+  const data = rows(r);
+  if (!data.length) return [`${title}: the report runs and returned no rows.`];
+  const keys = Object.keys(data[0]).filter((k) => !k.includes("@"));
+  return [`${title} (first rows):`, ...table(data.map((d) => Object.fromEntries(keys.map((k) => [bareColumn(k), d[k]]))), keys.map(bareColumn))];
 }
 
 export const quickReport = tool({
@@ -187,7 +206,7 @@ export const quickReport = tool({
       throw e;
     }
     if (!plan.applying) return plan.report("");
-    const tail = newId && (sql || !id) ? ["", ...(await testRun(s, newId, a.test_params))] : [];
+    const tail = newId && sql ? ["", ...(await testRun(s, newId, sql, a.test_params))] : [];
     return plan.report(id ? `Changed Quick Report ${id}` : `Created Quick Report ${newId}`, tail);
   },
 });

@@ -54,7 +54,7 @@ test("a token for another client is rejected", async () => {
     }
     return ifs.fetch(input as string, init);
   };
-  const env = resolveEntry("UAT", { host: HOST });
+  const env = resolveEntry("UAT", { host: HOST, port: 47956 });
   if (typeof env === "string") throw new Error(env);
   const vault = new MemoryVault();
   await vault.save("UAT", { host: HOST, clientId: env.clientId, refreshToken: "r", user: "x", savedAt: 0 });

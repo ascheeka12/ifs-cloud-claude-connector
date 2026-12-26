@@ -7,6 +7,7 @@ import { tool, envArg, applyArg, READS, CHANGES, where, preflight, LU_NAME, DB_N
 import { call, explain, filterParam, getOk, keyLit, lit, rows } from "../ifs/client.js";
 import { ChangePlan, StopPlan } from "../core/plan.js";
 import { capText, cell, fieldLines } from "../core/format.js";
+import { runQuery } from "../ifs/sql.js";
 import type { IfsSession } from "../auth/session.js";
 import type { Requirement } from "../ifs/capabilities.js";
 
@@ -21,6 +22,14 @@ const actionKey = (lu: string, id: string, n: string) => `${ACT}FndEventActions(
 const yes = (v: unknown) => v === true || v === "TRUE" || v === "True";
 const firesOn = (e: Record<string, unknown>) =>
   (["NewRow", "ModifyRow", "RemoveRow"] as const).filter((k) => yes(e[k])).map((k) => k.replace("Row", "").toLowerCase()).join("/") || "nothing";
+
+/** What IFS adds to an event's id for its database triggers, one for each kind of change. */
+const TRIGGER_END = { NewRow: "_EVI", ModifyRow: "_EVU", RemoveRow: "_EVD" };
+const TRIGGER_NAME_MAX = 30;
+const NEW_ID_MAX = TRIGGER_NAME_MAX - 4;
+/** The triggers of an event while it is switched on. Events that programs call, not a table, have none. */
+const triggersOf = (e: Record<string, unknown>) =>
+  Object.entries(TRIGGER_END).filter(([row]) => yes(e[row])).map(([, end]) => String(e.EventId).toUpperCase().replace(/[ /\\-]/g, "_") + end);
 
 const READ_REQ: Requirement[] = [
   { kind: "set", projection: "CustomEventHandling", set: "FndEvents", fields: EVENT_FIELDS.split(","), nav: "DictionarySysColumnsArray", navFields: ["ColumnName", "OldValue", "NewValue", "DataType"] },
@@ -45,6 +54,56 @@ async function eventColumns(s: IfsSession, lu: string, id: string) {
 async function actionsOf(s: IfsSession, lu: string, id: string, withSql = false) {
   const r = await getOk(s, `${ACT}FndEventActions?$select=${ACTION_FIELDS}${withSql ? ",SqlStatement" : ""}&${filterParam(`EventLuName eq ${lit(lu)} and EventId eq ${lit(id)}`)}&$top=500`);
   return rows(r).sort((a, b) => Number(a.ActionNumber) - Number(b.ActionNumber));
+}
+
+const named = (triggers: string[]) => (triggers.length > 1 ? "triggers " : "trigger ") + triggers.join(", ");
+
+/** The events with this id on every LU. */
+const withId = (id: string) => `${EV}FndEvents?$select=${EVENT_FIELDS}&${filterParam(`EventId eq ${lit(id)}`)}&$top=50`;
+
+/**
+ * What to know before an event's actions or their enabled flags change: IFS then
+ * removes and writes its triggers, and it names them after the event's id alone.
+ */
+function triggerNotes(same: Record<string, unknown>[], lu: string): string[] {
+  const own = same.find((e) => e.EventLuName === lu);
+  if (!own) return [];
+  const names = triggersOf(own);
+  const notes: string[] = [];
+  if (names.some((t) => t.length > TRIGGER_NAME_MAX)) {
+    notes.push(`Careful: IFS cannot switch this event on. Its id has ${String(own.EventId).length} characters, and with more than ${NEW_ID_MAX} the names of its triggers are too long. Create it again with a shorter id.`);
+  }
+  for (const other of same) {
+    const both = other === own ? [] : triggersOf(other).filter((t) => names.includes(t));
+    if (both.length) notes.push(`Careful: ${other.EventLuName}.${other.EventId} has the same id and so the same ${named(both)}. IFS keeps only one of that name, so this change can stop the other event.`);
+  }
+  return notes;
+}
+
+/**
+ * After an action was switched on: are the event's triggers in the database? IFS
+ * writes them in that moment. Without them the action never runs, and IFS shows
+ * the event as enabled all the same. The change is done, so this never fails.
+ */
+async function checkTriggers(s: IfsSession, lu: string, id: string): Promise<string[]> {
+  const again = "Switch the action off and on again with ifs_event_action_update: IFS then";
+  try {
+    const e = rows(await getOk(s, withId(id))).find((x) => x.EventLuName === lu);
+    if (!e) throw new Error("the event was not found");
+    if (!yes(e.EventEnable)) return [`WARNING: the action is enabled, but the event itself is off, so the action does not run. ${again} switches the event on too.`];
+    const names = triggersOf(e);
+    if (!names.length) return [];
+    const r = await runQuery(s, `SELECT object_name, status FROM all_objects WHERE object_type = 'TRIGGER' AND object_name IN (${names.map(lit).join(", ")})`, { maxRows: 50 });
+    const status = new Map(r.data.map((row) => [String(row[r.keys[0]]), row[r.keys[1]]]));
+    const missing = names.filter((t) => !status.has(t));
+    const invalid = names.filter((t) => status.has(t) && status.get(t) !== "VALID");
+    const out: string[] = [];
+    if (invalid.length) out.push(`WARNING: the database does not accept ${named(invalid)}. Saving records of ${e.EventTableName} can fail for everybody now: switch the action off at once (ifs_event_action_update with enabled: false).`);
+    if (missing.length) out.push(`WARNING: ${named(missing)} not found in the database, so the action may never run. ${again} writes the event's triggers again.`);
+    return out.length ? out : [`Checked: the database has ${named(names)}. Try the action with a test record: IFS checks its SQL only when it runs.`];
+  } catch (e) {
+    return [`Whether the database has the triggers of the event could not be checked: ${(e as Error).message}`];
+  }
 }
 
 export const events = tool({
@@ -111,7 +170,7 @@ export const eventCreate = tool({
   input: {
     env: envArg,
     lu: z.string().describe("LU the event belongs to, e.g. CustomerOrder"),
-    event_id: z.string().describe("Event id: capitals, digits and _ (32 at most), e.g. C_ORDER_RELEASED"),
+    event_id: z.string().describe(`Event id: capitals, digits and _, e.g. C_ORDER_RELEASED. A new one has ${NEW_ID_MAX} characters at most and is not used on any other LU`),
     table: z.string().optional().describe("Table it fires on, e.g. CUSTOMER_ORDER_TAB (new events only)"),
     fire_on: z.array(z.enum(["new", "modify", "remove"])).optional().describe("When it fires (new events only)"),
     description: z.string().optional(),
@@ -129,16 +188,20 @@ export const eventCreate = tool({
     const lu = a.lu.trim();
     const id = a.event_id.trim().toUpperCase();
     if (!LU_NAME.test(lu)) return "lu must be an LU name such as CustomerOrder.";
-    if (!/^[A-Z][A-Z0-9_]{0,31}$/.test(id)) return "event_id must be capitals, digits and _ (32 at most).";
+    if (!/^[A-Z][A-Z0-9_]{0,31}$/.test(id)) return `event_id must be capitals, digits and _ (${NEW_ID_MAX} at most for a new event, 32 for an existing one).`;
     const newCols = (a.new_columns || []).map((c) => c.toUpperCase());
     const oldCols = (a.old_columns || []).map((c) => c.toUpperCase());
     if ([...newCols, ...oldCols].some((c) => !DB_NAME.test(c))) return "Column names must be plain database column names.";
 
-    const existing = await call(s, { method: "GET", path: `${eventKey(lu, id)}?$select=${EVENT_FIELDS}` });
-    if (!existing.ok && existing.status !== 404) return `${where(s)} Could not check whether the event exists: ${explain(existing)}`;
-    const exists = existing.ok;
-    const cur = (existing.body || {}) as Record<string, unknown>;
+    const found = await call(s, { method: "GET", path: withId(id) });
+    if (!found.ok) return `${where(s)} Could not check whether the event exists: ${explain(found)}`;
+    const same = rows(found);
+    const own = same.find((e) => e.EventLuName === lu);
+    const exists = !!own;
+    const cur = own || {};
     if (!exists) {
+      if (id.length > NEW_ID_MAX) return `event_id ${id} has ${id.length} characters; a new event can have ${NEW_ID_MAX} at most. IFS adds 4 for the names of its database triggers, which can have ${TRIGGER_NAME_MAX}. Choose a shorter one.`;
+      if (same.length) return `${where(s)} The id ${id} is already used on ${same.map((e) => e.EventLuName).join(", ")}. IFS names the triggers of an event after its id alone, so two events with one id get in each other's way. Nothing changed: choose another id, or give that LU to add to its event.`;
       if (!a.table || !DB_NAME.test(a.table)) return "table is required for a new event (e.g. CUSTOMER_ORDER_TAB).";
       if (!a.fire_on?.length) return "fire_on is required for a new event: any of new, modify, remove.";
     } else if (a.table && String(cur.EventTableName || "").toUpperCase() !== a.table.toUpperCase()) {
@@ -150,6 +213,7 @@ export const eventCreate = tool({
     if (refused) return refused;
     const plan = new ChangePlan(s, "ifs_event_create", a.apply);
     plan.note(exists ? `Event ${lu}.${id} exists (${firesOn(cur)} of ${cur.EventTableName}); it is kept and only the items below are added.` : `Event ${lu}.${id} does not exist yet.`);
+    triggerNotes(same, lu).forEach((t) => plan.note(t));
     try {
       if (!exists) {
         const n = plan.nextNumber;
@@ -225,8 +289,9 @@ export const eventCreate = tool({
       throw e;
     }
     if (!plan.applying) return plan.report("");
+    const triggers = a.action_sql && a.enable_action ? await checkTriggers(s, lu, id) : [];
     const after = await events.run(ctx, { env: a.env, lu, event: id });
-    return plan.report(`Created/updated ${lu}.${id}`, ["", after]);
+    return plan.report(`Created/updated ${lu}.${id}`, [...triggers, "", after]);
   },
 });
 
@@ -271,13 +336,17 @@ export const eventActionUpdate = tool({
     if (body.SqlStatement !== undefined) sqlDiff(plan, String(cur.SqlStatement || ""), String(body.SqlStatement));
     if (body.ActionEnable !== undefined) plan.note(`enabled: ${yes(cur.ActionEnable) ? "yes" : "no"} -> ${body.ActionEnable ? "yes" : "no"}`);
     if (body.Description !== undefined) plan.note(`description: ${cur.Description || ""} -> ${body.Description}`);
+    if (a.enabled !== undefined) {
+      const same = await call(s, { method: "GET", path: withId(id) });
+      triggerNotes(rows(same), lu).forEach((t) => plan.note(t));
+    }
     try {
       await plan.step("update the action", { method: "PATCH", path: actionKey(lu, id, n), body, headers: curR.etag ? { "If-Match": curR.etag } : undefined });
     } catch (e) {
       if (e instanceof StopPlan) return plan.stoppedReport(`Changing action ${n}`, "ifs_events shows the action now.");
       throw e;
     }
-    return plan.report(`Changed action ${n} of ${lu}.${id}`);
+    return plan.report(`Changed action ${n} of ${lu}.${id}`, plan.applying && a.enabled ? await checkTriggers(s, lu, id) : []);
   },
 });
 

@@ -213,7 +213,11 @@ A **newly created** report may not be runnable immediately
 ("Cannot find EntitySet" 400): retry for a few seconds.
 
 Quick Report parameters: `&NAME` (optional), `&[M]NAME` (mandatory). `&AO.`,
-`&APPOWNER.` and `&IAL.` are schema prefixes, not parameters.
+`&APPOWNER.` and `&IAL.` are schema prefixes, not parameters. A call of the report names
+all of them, spelled exactly as in the SQL: `'&order_no'` needs `QuickReport_42(order_no='A1')`,
+not `ORDER_NO`. An optional one that is left blank is `null`. Anything else gives the same
+HTTP 400 "has no function with parameters" as a server that has not learned them yet, so
+check the names first and only then repeat the call.
 
 ---
 
@@ -247,7 +251,22 @@ Create (event + Execute Online SQL action), in this order:
 7. Find the new `ActionNumber` (compare action list before/after), then
    `PATCH` the action with `{SqlStatement, ActionEnable}`.
 
-Event ID: `^[A-Z][A-Z0-9_]{0,31}$`. In SQL use `&NEW:<COLUMN>` / `&OLD:<COLUMN>`.
+In SQL use `&NEW:<COLUMN>` / `&OLD:<COLUMN>`. IFS checks the SQL only when it runs.
+
+**Triggers.** An event on a table runs through database triggers that IFS names after the
+event's id alone: `<ID>_EVI` (new), `<ID>_EVU` (modify), `<ID>_EVD` (remove).
+- Their names can have 30 characters, so a new id is `^[A-Z][A-Z0-9_]{0,25}$`. IFS itself
+  takes 32, but cannot switch such an event on. Events that programs call have no triggers;
+  many ids of application events are longer.
+- Two events with one id on different LUs share the triggers. Adding an action to one of
+  them, even a disabled one, or switching or deleting it removes the trigger of the other,
+  which still shows as enabled. So look for the id on every LU before creating an event.
+
+**On and off.** IFS switches the event itself: it is on while at least one action is, and a new
+event is saved as off whatever `EventEnable` says. It writes the triggers when an action is added
+or deleted, or its enabled flag changes; sending the same value again does nothing. An event can
+be on without its triggers, and then it never runs. To see them: `all_objects` with
+`object_type = 'TRIGGER'` and `status`. `all_triggers` leaves out most of them.
 
 Delete: each action first, then the event (`DELETE` on each key path).
 

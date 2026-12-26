@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.3 - 2026-12-26
+
+- A new custom event's id can have 26 characters. IFS adds four for the names of its database triggers, which can have 30. Before, 32 were accepted, and the event could not be switched on later. Existing events with a longer id work as before.
+- A new custom event is refused when its id is used on another LU. IFS names the triggers after the id alone, so the two events would stop each other. For events that share an id already, the dry run points it out.
+- After an action is switched on, the connector looks for the event's triggers in the database. It warns when one is missing or not valid, and when the event itself is off: until now such an event looked fine but never ran.
+- The test run of a saved Quick Report no longer says "failed" while IFS is still learning its parameters. It finds the parameters in any capitals (IFS wants them exactly as in the SQL), leaves an optional one without a value empty, and names a mandatory one that has no value.
+- Quick Report parameters are shown as they are spelled in the SQL.
+
 ## 0.2.2 - 2026-12-25
 
 - Names such as `'R&D'` work as written. An `&` directly between two letters or digits is plain text when `params` has no value of that name; before, the query was refused with a hint to write `CHR(38)`.

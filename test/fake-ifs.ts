@@ -5,6 +5,7 @@
 import { Connections } from "../src/ifs/client.js";
 import { MemoryVault } from "../src/auth/vault.js";
 import { resolveEntry, type LoadedConfig } from "../src/core/config.js";
+import type { Requirement } from "../src/ifs/capabilities.js";
 
 export const HOST = "acme-uat.ifs.cloud";
 export const ORIGIN = "https://" + HOST;
@@ -66,6 +67,29 @@ export class FakeIfs {
     }
     return json(404, { error: { code: "NOT_FOUND", message: "no fake route for " + method + " " + rel } });
   };
+
+  /** Describe the projections in $metadata so that a tool finds everything it requires. */
+  offers(requirements: Requirement[] = []) {
+    const docs: Record<string, Record<string, Record<string, unknown>>> = {};
+    for (const q of requirements) {
+      if (q.kind !== "set" && q.kind !== "operation") continue;
+      const ns = "IfsApp." + q.projection;
+      const doc = (docs[q.projection] ??= { Container: { $Kind: "EntityContainer" } });
+      if (q.kind === "operation") {
+        doc.Container[q.name] = { $Action: `${ns}.${q.name}` };
+        (doc as Record<string, unknown>)[q.name] = [{ $Kind: "Action", $Parameter: (q.params || []).map(($Name) => ({ $Name, $Type: "Edm.String" })) }];
+        continue;
+      }
+      const type = (name: string, fields: string[] = []) => Object.assign((doc[name] ??= { $Kind: "EntityType" }), Object.fromEntries(fields.map((f) => [f, {}])));
+      doc.Container[q.set] = { $Collection: true, $Type: `${ns}.${q.set}Type` };
+      Object.assign(type(q.set + "Type", q.fields), q.nav ? { [q.nav]: { $Kind: "NavigationProperty", $Type: `${ns}.${q.nav}Type` } } : {});
+      if (q.nav) type(q.nav + "Type", q.navFields);
+    }
+    return this.on("GET", /^\w+\.svc\/\$metadata/, (r) => {
+      const name = r.path.split(".svc")[0];
+      return docs[name] && { body: { $Version: "4.01", ["IfsApp." + name]: docs[name] } };
+    });
+  }
 
   /** A refresh token already "remembered", so no browser sign-in is needed. */
   connections(entry: Record<string, unknown> = {}): Connections {
@@ -194,5 +218,110 @@ export class FakeQuickReports {
     let data = (typeof t.rows === "function" ? t.rows(params) : t.rows).slice(0, limit).map((r, i) => [...r, ...(t.mark ? [i + 1] : [])]);
     if (t.mark && !data.length) data = [columns.map(() => null)]; // the outer join's row
     return data.map((r) => Object.fromEntries(r.map((v, i) => [`C${i + 1}_${columns[i].replace(/[^A-Za-z0-9_]/g, "_")}`, v] as const).filter((_, i) => !/^OBJ(ID|KEY|VERSION)$/.test(columns[i]))));
+  }
+}
+
+export interface FakeEvent {
+  EventLuName: string;
+  EventId: string;
+  EventDescription: string;
+  EventEnable: boolean;
+  EventTableName: string;
+  NewRow: boolean;
+  ModifyRow: boolean;
+  RemoveRow: boolean;
+}
+interface FakeAction {
+  EventLuName: string;
+  EventId: string;
+  ActionNumber: string;
+  FndEventActionType: string;
+  ActionEnable: boolean;
+  Description: string;
+  SqlStatement: string;
+}
+
+/**
+ * Custom events as a live IFS keeps them: an event is on while one of its actions
+ * is. Whenever an action is added or switched, IFS removes and writes the event's
+ * triggers, and it names them after the event's id alone.
+ */
+export class FakeEvents {
+  events: FakeEvent[] = [];
+  actions: FakeAction[] = [];
+  /** Trigger name -> the LU whose event wrote it, and its status in the database. */
+  triggers = new Map<string, { lu: string; status: string }>();
+  /** The status new triggers get; null when they get lost. */
+  outcome: string | null = "VALID";
+  /** The HTTP status of the list of events, to simulate one that cannot be read. */
+  listStatus = 200;
+
+  constructor(ifs: FakeIfs) {
+    const staged = new Map<string, Record<string, unknown>>();
+    const stage = (body: unknown) => {
+      const Objkey = "K" + (staged.size + 1);
+      staged.set(Objkey, body as Record<string, unknown>);
+      return { body: { Objkey } };
+    };
+    const refuse = (status: number, message: string) => ({ status, body: { error: { code: "DATABASE_ERROR", message: "Database error occurred.", details: [{ message }] } } });
+    const quoted = (path: string) => Object.fromEntries([...path.matchAll(/(\w+)(?:=| eq )'([^']*)'/g)].map((m) => [m[1], m[2]]));
+    const fits = (path: string) => (x: object) => Object.entries(quoted(path)).every(([k, v]) => String((x as Record<string, unknown>)[k]) === v);
+    ifs.on("GET", /^CustomEventHandling\.svc\/FndEvents\?/, (r) => (this.listStatus === 200 ? { body: { value: this.events.filter(fits(r.path)) } } : refuse(this.listStatus, "No access.")));
+    ifs.on("GET", /^CustomEventHandling\.svc\/FndEvents\(.*\/DictionarySysColumnsArray/, () => ({
+      body: { value: ["ORDER_NO", "NOTE"].map((ColumnName) => ({ ColumnName, OldValue: false, NewValue: false, DataType: "String" })) },
+    }));
+    ifs.on("POST", /^CustomEventHandling\.svc\/UpdateDetailsOnFndEventParameter$/, () => ({ body: {} }));
+    ifs.on("POST", /^NewCustomEventAssistantHandling\.svc\/FndEvents$/, (r) => stage(r.body));
+    ifs.on("POST", /^NewCustomEventAssistantHandling\.svc\/SaveNewCustomEvent$/, (r) => {
+      this.events.push({ ...(staged.get((r.body as { Objkey: string }).Objkey) as unknown as FakeEvent), EventEnable: false });
+      return { body: {} };
+    });
+    ifs.on("POST", /^NewEventActionHandling\.svc\/NewEventActionVirtualSet$/, (r) => stage(r.body));
+    ifs.on("POST", /^NewEventActionHandling\.svc\/GetId$/, () => ({ body: {} }));
+    ifs.on("POST", /^NewEventActionHandling\.svc\/CreateNewEventAction$/, (r) => {
+      const a = staged.get((r.body as { Objkey: string }).Objkey) as unknown as FakeAction;
+      this.actions.push({ ...a, ActionNumber: String(this.actions.filter((x) => x.EventLuName === a.EventLuName && x.EventId === a.EventId).length) });
+      this.refresh(a.EventLuName, a.EventId);
+      return { body: {} };
+    });
+    ifs.on("GET", /^EventActionHandling\.svc\/FndEventActions\?/, (r) => ({ body: { value: this.actions.filter(fits(r.path)) } }));
+    ifs.on("GET", /^EventActionHandling\.svc\/FndEventActions\(/, (r) => {
+      const a = this.actions.find(fits(r.path));
+      return a && { body: { "@odata.etag": 'W/"1"', ...a } };
+    });
+    ifs.on("PATCH", /^EventActionHandling\.svc\/FndEventActions\(/, (r) => {
+      const a = this.actions.find(fits(r.path))!;
+      const before = { ...a };
+      Object.assign(a, r.body);
+      if (a.ActionEnable !== before.ActionEnable && !this.refresh(a.EventLuName, a.EventId)) {
+        Object.assign(a, before);
+        return refuse(500, "ORA-06502: PL/SQL: numeric or value error: character string buffer too small");
+      }
+      return { body: a };
+    });
+  }
+
+  /** An event that exists already, with one action. */
+  add(lu: string, id: string, fires: ("NewRow" | "ModifyRow" | "RemoveRow")[], on = true): FakeEvent {
+    const e: FakeEvent = { EventLuName: lu, EventId: id, EventDescription: id, EventEnable: false, EventTableName: lu.toUpperCase() + "_TAB", NewRow: false, ModifyRow: false, RemoveRow: false };
+    for (const k of fires) e[k] = true;
+    this.events.push(e);
+    this.actions.push({ EventLuName: lu, EventId: id, ActionNumber: "0", FndEventActionType: "ExecuteOnlineSQL", ActionEnable: on, Description: "old", SqlStatement: "BEGIN NULL; END;" });
+    this.refresh(lu, id);
+    return e;
+  }
+
+  /** What IFS does when an action of the event was added or switched; false when a trigger name is too long. */
+  private refresh(lu: string, id: string): boolean {
+    const e = this.events.find((x) => x.EventLuName === lu && x.EventId === id)!;
+    const names = ([["NewRow", "_EVI"], ["ModifyRow", "_EVU"], ["RemoveRow", "_EVD"]] as const).filter(([k]) => e[k]).map(([, end]) => id + end);
+    const on = this.actions.some((a) => a.EventLuName === lu && a.EventId === id && a.ActionEnable);
+    if (on && names.some((n) => n.length > 30)) return false;
+    e.EventEnable = on;
+    for (const n of names) {
+      this.triggers.delete(n);
+      if (on && this.outcome) this.triggers.set(n, { lu, status: this.outcome });
+    }
+    return true;
   }
 }

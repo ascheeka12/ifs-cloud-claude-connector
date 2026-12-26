@@ -88,6 +88,13 @@ test("quick report parameters", () => {
   ]);
 });
 
+test("quick report parameters keep the spelling of the SQL, which IFS wants in a call", () => {
+  assert.deepEqual(reportParameters("select 1 from dual where a = '&order_no' or b = '&[M]Order_No' or c = '&Site'"), [
+    { name: "order_no", mandatory: true },
+    { name: "Site", mandatory: false },
+  ]);
+});
+
 test("guides: ranking", () => {
   const g = (slug: string, title: string, summary: string) => ({ slug, title, summary, file: "", own: false });
   const ranked = rankGuides([g("odata-basics", "OData basics", "filters and enums"), g("sales-orders", "Customer orders", "orders and lines")], "customer orders");

@@ -1,7 +1,7 @@
 {
   "name": "ifs-cloud-claude-connector",
   "description": "Work in IFS Cloud from Claude as yourself: read data, find screens, look up the data dictionary, run read-only SQL, export to CSV, and make confirmed configuration changes (Quick Reports, custom fields, custom events).",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "author": { "name": "Ashok Kumar Saini", "url": "https://github.com/ascheeka12" },
   "homepage": "https://github.com/ascheeka12/ifs-cloud-claude-connector",
   "repository": "https://github.com/ascheeka12/ifs-cloud-claude-connector",
